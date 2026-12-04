@@ -1,9 +1,17 @@
-# Stukach
+<div align="center">
+  <img src="docs/logo.png" alt="Stukach Logo" width="260" />
 
-Lightweight native Windows auto-clicker and macro automation tool written in Rust using direct Win32 APIs (`windows-sys`), with zero .NET/Electron runtime dependencies, zero Windows Registry writes, and portable opt-in configuration.
+  <h1>Stukach</h1>
 
-![License: GPL-2.0-only](https://img.shields.io/badge/License-GPL--2.0--only-blue.svg)
-![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)
+  <p>
+    Lightweight native Windows auto-clicker and macro automation tool written in Rust using direct Win32 APIs (<code>windows-sys</code>), with zero .NET/Electron runtime dependencies, zero Windows Registry writes, and portable opt-in configuration. Proshe skazat, ne dlya shconarei pozornih, a poryadochnih arestantov.
+  </p>
+
+  <p>
+    <img src="https://img.shields.io/badge/License-GPL--2.0--only-blue.svg" alt="License: GPL-2.0-only" />
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg" alt="Platform: Windows" />
+  </p>
+</div>
 
 ---
 
