@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Stukach (x86_64-pc-windows-gnu)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust GNU toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable-x86_64-pc-windows-gnu
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Verify release artifact and compute SHA-256
+        shell: pwsh
+        run: |
+          $exe = "target/release/Stukach.exe"
+          if (-not (Test-Path $exe)) { throw "Missing $exe" }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Stukach.exe" | Out-File -FilePath "target/release/Stukach.exe.sha256" -Encoding ascii
+          Write-Host "Built $exe ($((Get-Item $exe).Length) bytes), SHA-256: $hash"
+
+      - name: Upload GitHub Release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            target/release/Stukach.exe
+            target/release/Stukach.exe.sha256

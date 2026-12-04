@@ -1,0 +1,21 @@
+# Rust / Cargo build outputs
+/target/
+**/*.rs.bk
+*.pdb
+*.o
+*.obj
+*.res
+*.exe
+
+# Local runtime configuration & exported profiles
+config.ini
+*.local.ini
+
+# Logs, temporary & IDE files
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
