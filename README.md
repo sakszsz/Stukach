@@ -10,9 +10,9 @@ Lightweight native Windows auto-clicker and macro automation tool written in Rus
 ## Screenshots
 
 <!-- Replace the placeholder paths below with screenshots after publishing to GitHub -->
-| Single Point (Compact) | Single Point (Advanced) | Multi-Point (Advanced) |
-| :---: | :---: | :---: |
-| ![Single Point Compact](docs/screenshots/single-compact.png) | ![Single Point Advanced](docs/screenshots/single-advanced.png) | ![Multi-Point Advanced](docs/screenshots/multi-advanced.png) |
+| Single Point (Advanced) | Multi-Point (Advanced) |
+| :---: | :---: |
+| ![Single Point Advanced](docs/screenshots/single-advanced.png) | ![Multi-Point Advanced](docs/screenshots/multi-advanced.png) |
 
 ---
 
@@ -47,7 +47,7 @@ Lightweight native Windows auto-clicker and macro automation tool written in Rus
 
 ## Download & Build from Source
 
-Prebuilt binaries are published on the [**Releases**](../../releases) page and built automatically from source via [GitHub Actions](.github/workflows/release.yml).
+Prebuilt binaries are published on the [**Releases**](https://github.com/sakszsz/Stukach/releases) page and built automatically from source via [GitHub Actions](.github/workflows/release.yml).
 
 ### Build locally with Rust
 
@@ -57,10 +57,9 @@ Prerequisites:
 
 ```powershell
 rustup toolchain install stable-x86_64-pc-windows-gnu
-rustup default stable-x86_64-pc-windows-gnu
 
-cargo test --locked
-cargo build --release --locked
+cargo +stable-x86_64-pc-windows-gnu test --locked
+cargo +stable-x86_64-pc-windows-gnu build --release --locked
 ```
 
 The compiled executable will be at `target/release/Stukach.exe`.
