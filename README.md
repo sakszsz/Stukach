@@ -65,7 +65,7 @@
 
 ## Скачивание и сборка из исходников
 
-Готовые бинарники (`Stukach.exe` и `Stukach-no-hints.exe` с SHA-256 суммами) публикуются на странице [**Releases**](https://github.com/sakszsz/Stukach/releases) и собираются через [GitHub Actions](.github/workflows/release.yml).
+Готовый бинарник (`Stukach.exe` с SHA-256 суммой) публикуется на странице [**Releases**](https://github.com/sakszsz/Stukach/releases) и собирается через [GitHub Actions](.github/workflows/release.yml).
 
 ### Локальная сборка на Rust
 
