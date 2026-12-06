@@ -84,7 +84,7 @@ pub fn describe_window(hwnd: HWND) -> WindowBinding {
 pub fn resolve_window(binding: &WindowBinding) -> Option<HWND> {
     if binding.hwnd_raw != 0 {
         let cand = binding.hwnd_raw as HWND;
-        if unsafe { IsWindow(cand) } != 0 {
+        if unsafe { IsWindow(cand) } != 0 && unsafe { IsWindowVisible(cand) } != 0 {
             let exe_ok = binding.exe_name.is_empty()
                 || get_window_exe_name(cand).eq_ignore_ascii_case(&binding.exe_name);
             let cls_ok =
@@ -305,8 +305,8 @@ unsafe extern "system" fn highlight_wnd_proc(
                 let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const HighlightData;
                 if !ptr.is_null() {
                     let d = &*ptr;
-                    let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH as i32));
-                    let red_pen = CreatePen(PS_SOLID as i32, 3, 0x0028_28FF); // COLORREF BGR -> red
+                    let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                    let red_pen = CreatePen(PS_SOLID, 3, 0x0028_28FF); // COLORREF BGR -> red
                     let old_pen = SelectObject(hdc, red_pen as _);
 
                     if let Some((x2, y2)) = d.p2 {
@@ -316,7 +316,7 @@ unsafe extern "system" fn highlight_wnd_proc(
                     draw_target_reticle(hdc, d.p1.0, d.p1.1);
 
                     if let Some((x2, y2)) = d.p2 {
-                        let green_pen = CreatePen(PS_SOLID as i32, 3, 0x0030_D020);
+                        let green_pen = CreatePen(PS_SOLID, 3, 0x0030_D020);
                         SelectObject(hdc, green_pen as _);
                         draw_target_reticle(hdc, x2, y2);
                         SelectObject(hdc, old_pen);

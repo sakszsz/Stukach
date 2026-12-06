@@ -2,9 +2,9 @@ use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, COLOR_INFOBK, COLOR_INFOTEXT, CreateCompatibleBitmap, CreateCompatibleDC,
-    CreateSolidBrush, DT_LEFT, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect,
-    FrameRect, GetStockObject, GetSysColor, HFONT, InvalidateRect, PAINTSTRUCT, SRCCOPY,
-    SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    CreateSolidBrush, DKGRAY_BRUSH, DT_LEFT, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW,
+    EndPaint, FillRect, FrameRect, GetStockObject, GetSysColor, HFONT, InvalidateRect, PAINTSTRUCT,
+    SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -95,7 +95,7 @@ impl LocationPicker {
                 (w, h, x, y)
             }
             HudMode::RecordingBanner => {
-                let w = scale_px(320, dpi);
+                let w = scale_px(340, dpi);
                 let h = scale_px(34, dpi);
                 let vx = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
                 let vy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
@@ -128,16 +128,33 @@ impl LocationPicker {
             return;
         }
 
+        let mut pt = POINT { x: 0, y: 0 };
+        unsafe {
+            GetCursorPos(&mut pt);
+        }
+        let init_rgb = if mode == HudMode::LocationAndColor {
+            read_screen_pixel(pt.x, pt.y).unwrap_or(0)
+        } else {
+            0
+        };
+        let init_win_label = if mode == HudMode::WindowSelect {
+            root_window_at(pt.x, pt.y, main_hwnd)
+                .map(|win| describe_window(win).display_label())
+                .unwrap_or_else(|| "(no window)".to_string())
+        } else {
+            String::new()
+        };
+
         let hud = Box::new(HudState {
             font: create_ui_font(dpi),
             mode,
             main_hwnd,
             dpi,
             record_label: banner_text.to_string(),
-            last_x: i32::MIN,
-            last_y: i32::MIN,
-            last_rgb: u32::MAX,
-            last_win_label: String::new(),
+            last_x: pt.x,
+            last_y: pt.y,
+            last_rgb: init_rgb,
+            last_win_label: init_win_label,
         });
 
         unsafe {
@@ -160,11 +177,7 @@ impl LocationPicker {
             let ptr = GetWindowLongPtrW(self.overlay_hwnd, GWLP_USERDATA) as *mut HudState;
             if !ptr.is_null() {
                 (*ptr).record_label = text.to_string();
-                windows_sys::Win32::Graphics::Gdi::InvalidateRect(
-                    self.overlay_hwnd,
-                    std::ptr::null(),
-                    0,
-                );
+                InvalidateRect(self.overlay_hwnd, std::ptr::null(), 0);
             }
         }
     }
@@ -254,7 +267,7 @@ unsafe extern "system" fn picker_wnd_proc(
                         HudMode::WindowSelect => {
                             let info = root_window_at(pt.x, pt.y, st.main_hwnd)
                                 .map(|w| describe_window(w).display_label())
-                                .unwrap_or_else(|| "(нет окна)".to_string());
+                                .unwrap_or_else(|| "(no window)".to_string());
                             if info != st.last_win_label {
                                 st.last_win_label = info;
                                 true
@@ -295,15 +308,11 @@ unsafe extern "system" fn picker_wnd_proc(
                 };
                 let hdc = if !old_bmp.is_null() { mem_dc } else { screen_hdc };
 
-                let mut pt = POINT { x: 0, y: 0 };
-                GetCursorPos(&mut pt);
-
                 let bg_brush = CreateSolidBrush(GetSysColor(COLOR_INFOBK));
                 FillRect(hdc, &rc, bg_brush);
                 DeleteObject(bg_brush as _);
 
-                let border_brush =
-                    GetStockObject(windows_sys::Win32::Graphics::Gdi::DKGRAY_BRUSH as i32);
+                let border_brush = GetStockObject(DKGRAY_BRUSH);
                 FrameRect(hdc, &rc, border_brush as _);
 
                 let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const HudState;
@@ -327,7 +336,7 @@ unsafe extern "system" fn picker_wnd_proc(
 
                     let label = match st.mode {
                         HudMode::LocationAndColor => {
-                            let rgb = read_screen_pixel(pt.x, pt.y).unwrap_or(0);
+                            let rgb = st.last_rgb;
                             let sw = scale_px(18, st.dpi);
                             let swatch_rc = RECT {
                                 left: rc.right - pad - sw,
@@ -342,18 +351,15 @@ unsafe extern "system" fn picker_wnd_proc(
                             DeleteObject(swatch_brush as _);
                             FrameRect(hdc, &swatch_rc, border_brush as _);
                             format!(
-                                "Клик или Esc для выбора\nX: {}  Y: {}  {}",
-                                pt.x,
-                                pt.y,
+                                "Click or Esc to pick\nX: {}  Y: {}  {}",
+                                st.last_x,
+                                st.last_y,
                                 format_rgb_hex(rgb)
                             )
                         }
                         HudMode::WindowSelect => {
-                            let info = root_window_at(pt.x, pt.y, st.main_hwnd)
-                                .map(|w| describe_window(w).display_label())
-                                .unwrap_or_else(|| "(нет окна)".to_string());
-                            let short: String = info.chars().take(34).collect();
-                            format!("Клик по окну или Esc:\n{short}")
+                            let short: String = st.last_win_label.chars().take(34).collect();
+                            format!("Click window or Esc:\n{short}")
                         }
                         HudMode::RecordingBanner => st.record_label.clone(),
                     };

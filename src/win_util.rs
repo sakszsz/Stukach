@@ -1,5 +1,6 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
+use std::time::{SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, SYSTEMTIME};
 use windows_sys::Win32::Graphics::Gdi::{
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, DEFAULT_CHARSET, DEFAULT_PITCH,
@@ -175,7 +176,7 @@ pub fn format_hhmm(mins: u16) -> String {
 
 /// Load large and small application icons from embedded PE resource ID 1.
 pub fn load_res_icons(hinst: HINSTANCE) -> (HICON, HICON) {
-    let res_id = 1usize as *const u16;
+    let res_id = std::ptr::without_provenance::<u16>(1);
     unsafe {
         let big = LoadImageW(
             hinst,
@@ -194,5 +195,36 @@ pub fn load_res_icons(hinst: HINSTANCE) -> (HICON, HICON) {
             LR_DEFAULTCOLOR,
         ) as HICON;
         (big, small)
+    }
+}
+
+/// Choose a pseudo-random index in `0..len` using timestamp entropy.
+pub fn pick_random_index(len: usize) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0x9E37_79B9_7F4A_7C15, |d| d.as_nanos() as u64);
+    let mixed = (nanos ^ (nanos >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    ((mixed ^ (mixed >> 27)) as usize) % len
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
+
+    #[test]
+    fn loads_embedded_icons_from_resource_id_1() {
+        let hinst = unsafe { GetModuleHandleW(std::ptr::null()) as HINSTANCE };
+        let (big, small) = load_res_icons(hinst);
+        assert!(!big.is_null(), "expected big icon from PE resource ID 1");
+        assert!(!small.is_null(), "expected small icon from PE resource ID 1");
+        unsafe {
+            DestroyIcon(big);
+            DestroyIcon(small);
+        }
     }
 }

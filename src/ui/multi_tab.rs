@@ -14,27 +14,25 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::clicker::MultiClickJob;
-use crate::config::{AppConfig, ClickPoint, ColorCondition, PointAction, RepeatMode};
-use crate::hotkey::vk_name;
+use crate::config::{ClickPoint, ColorCondition, PointAction, ProfileConfig, RepeatMode};
+use crate::hotkey::format_key_combo;
 use crate::ui::controls::{
-    ID_MP_BTN_ADD, ID_MP_BTN_CLEAR, ID_MP_BTN_CLR_WIN, ID_MP_BTN_CPICK, ID_MP_BTN_DEL,
-    ID_MP_BTN_DOWN, ID_MP_BTN_HELP, ID_MP_BTN_HIGHLIGHT, ID_MP_BTN_JUMP, ID_MP_BTN_LOAD,
-    ID_MP_BTN_PICK_ADD, ID_MP_BTN_PICK_CUR, ID_MP_BTN_PICK_KEY, ID_MP_BTN_PICK_WIN,
-    ID_MP_BTN_PICK2, ID_MP_BTN_RECORD, ID_MP_BTN_SAVE, ID_MP_BTN_UP, ID_MP_CHK_ADV,
-    ID_MP_CHK_RANDOM,
-    ID_MP_CHK_TRAY, ID_MP_CHK_WIN, ID_MP_COMBO_BUTTON, ID_MP_COMBO_COLOR, ID_MP_COMBO_SD,
-    ID_MP_COMBO_TL, ID_MP_COMBO_TL_UNIT, ID_MP_COMBO_TYPE, ID_MP_EDIT_CLICKS, ID_MP_EDIT_CRGB,
+    ColorControlGroup, ID_MP_BTN_ADD, ID_MP_BTN_CLEAR, ID_MP_BTN_CLR_WIN, ID_MP_BTN_CPICK,
+    ID_MP_BTN_DEL, ID_MP_BTN_DOWN, ID_MP_BTN_HIGHLIGHT, ID_MP_BTN_JUMP, ID_MP_BTN_PICK_ADD,
+    ID_MP_BTN_PICK_CUR, ID_MP_BTN_PICK_KEY, ID_MP_BTN_PICK_WIN, ID_MP_BTN_PICK2,
+    ID_MP_BTN_RECORD, ID_MP_BTN_UP, ID_MP_CHK_RANDOM, ID_MP_CHK_WIN, ID_MP_COMBO_ACTION,
+    ID_MP_COMBO_BUTTON, ID_MP_COMBO_COLOR, ID_MP_COMBO_TYPE, ID_MP_EDIT_CLICKS, ID_MP_EDIT_CRGB,
     ID_MP_EDIT_CTOL, ID_MP_EDIT_CTOUT, ID_MP_EDIT_CX, ID_MP_EDIT_CY, ID_MP_EDIT_CYCLES,
-    ID_MP_EDIT_DELAY, ID_MP_EDIT_DELAY_MAX, ID_MP_EDIT_HOLD_MS, ID_MP_EDIT_SD1, ID_MP_EDIT_SD2,
-    ID_MP_EDIT_TL1, ID_MP_EDIT_TL2, ID_MP_EDIT_WIN, ID_MP_EDIT_X, ID_MP_EDIT_X2, ID_MP_EDIT_Y,
-    ID_MP_EDIT_Y2, ID_MP_LIST, ID_MP_RADIO_TIMES, ID_MP_RADIO_UNTIL, ID_MP_UPDOWN_CLICKS,
-    ID_MP_UPDOWN_CYCLES, TimingWidgets, create_ctrl, create_ctrl_raw, create_updown, get_color_condition_combo, get_combo_button, get_combo_sel, is_checked,
-    load_color_trigger_controls, make_groupbox, make_label, make_radio, move_ctrl,
-    parse_color_trigger_strict, populate_combo, set_check, set_combo_button, set_combo_sel,
-    set_enabled, set_visible,
+    ID_MP_EDIT_DELAY, ID_MP_EDIT_DELAY_MAX, ID_MP_EDIT_HOLD_MS, ID_MP_EDIT_WIN, ID_MP_EDIT_X,
+    ID_MP_EDIT_X2, ID_MP_EDIT_Y, ID_MP_EDIT_Y2, ID_MP_LIST, ID_MP_RADIO_TIMES, ID_MP_RADIO_UNTIL,
+    ID_MP_UPDOWN_CLICKS, ID_MP_UPDOWN_CYCLES, SuppressEditGuard, TimingWidgets, UiFactory,
+    get_color_condition_combo, get_combo_button, get_combo_sel, is_checked,
+    load_color_trigger_controls, move_ctrl, parse_color_trigger_strict, populate_combo, set_check,
+    set_combo_button, set_combo_sel, set_enabled, set_visible,
 };
+#[cfg(feature = "hints")]
 use crate::ui::tooltip::TooltipManager;
-use crate::win_util::{format_rgb_hex, get_window_text, set_window_text, scale_px, to_wide};
+use crate::win_util::{format_rgb_hex, get_window_text, scale_px, set_window_text, to_wide};
 
 pub struct MultiControls {
     pub list: HWND,
@@ -48,8 +46,6 @@ pub struct MultiControls {
     pub btn_record: HWND,
     pub btn_highlight: HWND,
     pub btn_jump: HWND,
-    pub btn_save: HWND,
-    pub btn_load: HWND,
 
     pub grp_point: HWND,
     pub lbl_x: HWND,
@@ -107,28 +103,23 @@ pub struct MultiControls {
     pub edit_cycles: HWND,
     pub updown_cycles: HWND,
     pub lbl_cycles: HWND,
-    pub timing: TimingWidgets,
 
-    pub chk_advanced: HWND,
-    pub btn_help: HWND,
     pub selected_key_vk: u32,
+    pub selected_key_mods: u8,
+    pub points_visible: bool,
+    pub configured_cols: Option<(bool, u32)>,
 }
 
 impl MultiControls {
     pub fn build(page: HWND, hinst: HINSTANCE, font: HFONT, dpi: u32) -> Self {
-        let list = create_ctrl_raw(
-            page,
-            hinst,
-            font,
-            dpi,
+        let ui = UiFactory::new(page, hinst, font, dpi);
+
+        let list = ui.ctrl_raw(
             WC_LISTVIEWW,
             "",
             LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP,
             0,
-            8,
-            6,
-            336,
-            116,
+            (8, 6, 336, 116),
             ID_MP_LIST,
         );
         unsafe {
@@ -140,254 +131,142 @@ impl MultiControls {
             );
         }
 
-        let btn_pick_add = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_pick_add = ui.ctrl(
             "BUTTON",
             "Pick && Add",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            350,
-            6,
-            86,
-            22,
+            (350, 6, 86, 22),
             ID_MP_BTN_PICK_ADD,
         );
-        let btn_add = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_add = ui.ctrl(
             "BUTTON",
             "Add",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            350,
-            30,
-            86,
-            22,
+            (350, 30, 86, 22),
             ID_MP_BTN_ADD,
         );
-        let btn_del = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_del = ui.ctrl(
             "BUTTON",
             "Delete",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            350,
-            54,
-            86,
-            22,
+            (350, 54, 86, 22),
             ID_MP_BTN_DEL,
         );
-        let btn_up = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_up = ui.ctrl(
             "BUTTON",
             "Up",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            350,
-            78,
-            41,
-            22,
+            (350, 78, 41, 22),
             ID_MP_BTN_UP,
         );
-        let btn_down = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_down = ui.ctrl(
             "BUTTON",
             "Down",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            395,
-            78,
-            41,
-            22,
+            (395, 78, 41, 22),
             ID_MP_BTN_DOWN,
         );
-        let btn_clear = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_clear = ui.ctrl(
             "BUTTON",
             "Clear",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            350,
-            102,
-            86,
-            20,
+            (350, 102, 86, 20),
             ID_MP_BTN_CLEAR,
         );
 
-        let btn_record = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_record = ui.ctrl(
             "BUTTON",
             "Record",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            460,
-            136,
-            96,
-            23,
+            (460, 136, 96, 23),
             ID_MP_BTN_RECORD,
         );
-        let btn_highlight = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_highlight = ui.ctrl(
             "BUTTON",
             "Highlight",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            460,
-            162,
-            96,
-            22,
+            (460, 162, 96, 22),
             ID_MP_BTN_HIGHLIGHT,
         );
-        let btn_jump = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_jump = ui.ctrl(
             "BUTTON",
             "Jump",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            460,
-            186,
-            96,
-            22,
+            (460, 186, 96, 22),
             ID_MP_BTN_JUMP,
         );
 
-        let grp_point = make_groupbox(page, hinst, font, dpi, "Point settings", 8, 126, 428, 78);
-        let lbl_x = make_label(page, hinst, font, dpi, "X:", 18, 149, 14, 16);
-        let edit_x = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let grp_point = ui.groupbox("Point settings", (8, 126, 428, 78));
+        let lbl_x = ui.label("X:", (18, 149, 14, 16));
+        let edit_x = ui.ctrl(
             "EDIT",
             "0",
             ES_RIGHT as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            34,
-            146,
-            52,
-            21,
+            (34, 146, 52, 21),
             ID_MP_EDIT_X,
         );
-        let lbl_y = make_label(page, hinst, font, dpi, "Y:", 92, 149, 14, 16);
-        let edit_y = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let lbl_y = ui.label("Y:", (92, 149, 14, 16));
+        let edit_y = ui.ctrl(
             "EDIT",
             "0",
             ES_RIGHT as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            108,
-            146,
-            52,
-            21,
+            (108, 146, 52, 21),
             ID_MP_EDIT_Y,
         );
-        let btn_pick_cur = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_pick_cur = ui.ctrl(
             "BUTTON",
             "Pick",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            166,
-            145,
-            48,
-            23,
+            (166, 145, 48, 23),
             ID_MP_BTN_PICK_CUR,
         );
-        let lbl_btn = make_label(page, hinst, font, dpi, "Button:", 222, 149, 44, 16);
-        let combo_button = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let lbl_btn = ui.label("Button:", (222, 149, 44, 16));
+        let combo_button = ui.ctrl(
             "COMBOBOX",
             "",
             CBS_DROPDOWNLIST as u32 | WS_VSCROLL | WS_TABSTOP,
             0,
-            268,
-            145,
-            62,
-            110,
+            (268, 145, 62, 110),
             ID_MP_COMBO_BUTTON,
         );
         populate_combo(combo_button, &["Left", "Right", "Middle"]);
-        let btn_pick_key = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_pick_key = ui.ctrl(
             "BUTTON",
             "SPACE",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            186,
-            154,
-            72,
-            22,
+            (186, 154, 72, 22),
             ID_MP_BTN_PICK_KEY,
         );
-        let lbl_type = make_label(page, hinst, font, dpi, "Type:", 336, 149, 32, 16);
-        let combo_type = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let lbl_type = ui.label("Type:", (336, 149, 32, 16));
+        let combo_type = ui.ctrl(
             "COMBOBOX",
             "",
             CBS_DROPDOWNLIST as u32 | WS_VSCROLL | WS_TABSTOP,
             0,
-            370,
-            145,
-            58,
-            100,
+            (370, 145, 58, 100),
             ID_MP_COMBO_TYPE,
         );
         populate_combo(combo_type, &["Single", "Double"]);
-        let combo_action = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let combo_action = ui.ctrl(
             "COMBOBOX",
             "",
             CBS_DROPDOWNLIST as u32 | WS_VSCROLL | WS_TABSTOP,
             0,
-            60,
-            154,
-            82,
-            150,
-            ID_MP_COMBO_TYPE,
+            (60, 154, 82, 150),
+            ID_MP_COMBO_ACTION,
         );
         populate_combo(
             combo_action,
@@ -402,442 +281,196 @@ impl MultiControls {
             ],
         );
 
-        let lbl_clicks = make_label(page, hinst, font, dpi, "Clicks:", 18, 178, 38, 16);
-        let edit_clicks = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let lbl_clicks = ui.label("Clicks:", (18, 178, 38, 16));
+        let edit_clicks = ui.ctrl(
             "EDIT",
             "1",
             ES_RIGHT as u32 | ES_NUMBER as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            58,
-            175,
-            54,
-            21,
+            (58, 175, 54, 21),
             ID_MP_EDIT_CLICKS,
         );
-        let updown_clicks = create_updown(page, hinst, edit_clicks, ID_MP_UPDOWN_CLICKS, 1, 9999);
-        let lbl_hold = make_label(page, hinst, font, dpi, "Hold:", 360, 157, 28, 16);
-        let edit_hold_ms = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let updown_clicks = ui.updown(edit_clicks, ID_MP_UPDOWN_CLICKS, 1, 9999);
+        let lbl_hold = ui.label("Hold:", (358, 157, 34, 16));
+        let edit_hold_ms = ui.ctrl(
             "EDIT",
             "250",
             ES_RIGHT as u32 | ES_NUMBER as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            390,
-            154,
-            52,
-            21,
+            (394, 154, 48, 21),
             ID_MP_EDIT_HOLD_MS,
         );
 
-        let lbl_x2 = make_label(page, hinst, font, dpi, "To X2:", 212, 185, 36, 16);
-        let edit_x2 = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let lbl_x2 = ui.label("To X2:", (212, 185, 36, 16));
+        let edit_x2 = ui.ctrl(
             "EDIT",
             "0",
             ES_RIGHT as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            250,
-            182,
-            48,
-            21,
+            (250, 182, 48, 21),
             ID_MP_EDIT_X2,
         );
-        let lbl_y2 = make_label(page, hinst, font, dpi, "Y2:", 304, 185, 16, 16);
-        let edit_y2 = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let lbl_y2 = ui.label("Y2:", (304, 185, 16, 16));
+        let edit_y2 = ui.ctrl(
             "EDIT",
             "0",
             ES_RIGHT as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            322,
-            182,
-            48,
-            21,
+            (322, 182, 48, 21),
             ID_MP_EDIT_Y2,
         );
-        let btn_pick2 = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_pick2 = ui.ctrl(
             "BUTTON",
             "Pick 2",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            376,
-            181,
-            56,
-            23,
+            (376, 181, 56, 23),
             ID_MP_BTN_PICK2,
         );
 
-        let lbl_delay = make_label(page, hinst, font, dpi, "Delay:", 120, 178, 36, 16);
-        let edit_delay = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let lbl_delay = ui.label("Delay:", (120, 178, 36, 16));
+        let edit_delay = ui.ctrl(
             "EDIT",
             "100",
             ES_RIGHT as u32 | ES_NUMBER as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            158,
-            175,
-            52,
-            21,
+            (158, 175, 52, 21),
             ID_MP_EDIT_DELAY,
         );
-        let lbl_ms1 = make_label(page, hinst, font, dpi, "ms", 214, 178, 22, 16);
-        let chk_random = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let lbl_ms1 = ui.label("ms", (214, 178, 22, 16));
+        let chk_random = ui.ctrl(
             "BUTTON",
             "Random up to:",
             BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
             0,
-            246,
-            177,
-            104,
-            18,
+            (246, 177, 104, 18),
             ID_MP_CHK_RANDOM,
         );
-        let edit_delay_max = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let edit_delay_max = ui.ctrl(
             "EDIT",
             "200",
             ES_RIGHT as u32 | ES_NUMBER as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            354,
-            175,
-            52,
-            21,
+            (354, 175, 52, 21),
             ID_MP_EDIT_DELAY_MAX,
         );
-        let lbl_ms2 = make_label(page, hinst, font, dpi, "ms", 410, 178, 20, 16);
+        let lbl_ms2 = ui.label("ms", (410, 178, 20, 16));
 
-        // --- Per-point color trigger ---
-        let grp_color = make_groupbox(page, hinst, font, dpi, "Per-point pixel trigger", 8, 264, 548, 48);
-        let lbl_cond = make_label(page, hinst, font, dpi, "Trigger:", 18, 285, 44, 16);
-        let combo_color = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let grp_color = ui.groupbox("Per-point pixel trigger", (8, 264, 548, 48));
+        let lbl_cond = ui.label("Trigger:", (18, 285, 44, 16));
+        let combo_color = ui.ctrl(
             "COMBOBOX",
             "",
             CBS_DROPDOWNLIST as u32 | WS_VSCROLL | WS_TABSTOP,
             0,
-            64,
-            282,
-            104,
-            110,
+            (64, 282, 104, 110),
             ID_MP_COMBO_COLOR,
         );
         populate_combo(
             combo_color,
             &["Off", "Wait color", "Only if match", "Skip if match"],
         );
-        let lbl_cx = make_label(page, hinst, font, dpi, "X:", 174, 285, 14, 16);
-        let edit_cx = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let lbl_cx = ui.label("X:", (174, 285, 14, 16));
+        let edit_cx = ui.ctrl(
             "EDIT",
             "0",
             ES_RIGHT as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            190,
-            282,
-            44,
-            21,
+            (190, 282, 44, 21),
             ID_MP_EDIT_CX,
         );
-        let lbl_cy = make_label(page, hinst, font, dpi, "Y:", 238, 285, 14, 16);
-        let edit_cy = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let lbl_cy = ui.label("Y:", (238, 285, 14, 16));
+        let edit_cy = ui.ctrl(
             "EDIT",
             "0",
             ES_RIGHT as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            254,
-            282,
-            44,
-            21,
+            (254, 282, 44, 21),
             ID_MP_EDIT_CY,
         );
-        let btn_cpick = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_cpick = ui.ctrl(
             "BUTTON",
             "Pick",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            302,
-            281,
-            40,
-            23,
+            (302, 281, 40, 23),
             ID_MP_BTN_CPICK,
         );
-        let edit_crgb = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let edit_crgb = ui.ctrl(
             "EDIT",
             "#FFFFFF",
             ES_RIGHT as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            346,
-            282,
-            58,
-            21,
+            (346, 282, 58, 21),
             ID_MP_EDIT_CRGB,
         );
-        let lbl_ctol = make_label(page, hinst, font, dpi, "Tol:", 408, 285, 22, 16);
-        let edit_ctol = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let lbl_ctol = ui.label("Tol:", (406, 285, 26, 16));
+        let edit_ctol = ui.ctrl(
             "EDIT",
             "10",
             ES_RIGHT as u32 | ES_NUMBER as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            432,
-            282,
-            28,
-            21,
+            (432, 282, 28, 21),
             ID_MP_EDIT_CTOL,
         );
-        let lbl_ctout = make_label(page, hinst, font, dpi, "Max:", 464, 285, 26, 16);
-        let edit_ctout = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let lbl_ctout = ui.label("Max:", (462, 285, 28, 16));
+        let edit_ctout = ui.ctrl(
             "EDIT",
             "0",
             ES_RIGHT as u32 | ES_NUMBER as u32 | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            492,
-            282,
-            40,
-            21,
+            (492, 282, 40, 21),
             ID_MP_EDIT_CTOUT,
         );
-        let lbl_ctout_ms = make_label(page, hinst, font, dpi, "ms", 535, 285, 18, 16);
+        let lbl_ctout_ms = ui.label("ms", (535, 285, 18, 16));
 
-        // --- Window binding ---
-        let grp_win = make_groupbox(page, hinst, font, dpi, "Window binding", 8, 316, 548, 46);
-        let chk_win = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let grp_win = ui.groupbox("Window binding", (8, 316, 548, 46));
+        let chk_win = ui.ctrl(
             "BUTTON",
             "Relative to window",
             BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
             0,
-            18,
-            334,
-            130,
-            18,
+            (18, 334, 130, 18),
             ID_MP_CHK_WIN,
         );
-        let btn_pick_win = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_pick_win = ui.ctrl(
             "BUTTON",
             "Pick Win",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            154,
-            331,
-            66,
-            23,
+            (154, 331, 66, 23),
             ID_MP_BTN_PICK_WIN,
         );
-        let btn_clr_win = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let btn_clr_win = ui.ctrl(
             "BUTTON",
             "Clear",
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             0,
-            224,
-            331,
-            46,
-            23,
+            (224, 331, 46, 23),
             ID_MP_BTN_CLR_WIN,
         );
-        let edit_win = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let edit_win = ui.ctrl(
             "EDIT",
             "(no window bound)",
             ES_READONLY as u32,
             WS_EX_CLIENTEDGE,
-            276,
-            332,
-            270,
-            21,
+            (276, 332, 270, 21),
             ID_MP_EDIT_WIN,
         );
 
-        // --- Cycle repeat, Timing & Tray ---
-        let grp_repeat = make_groupbox(page, hinst, font, dpi, "Cycle repeat", 8, 208, 336, 44);
-        let radio_until = make_radio(
-            page,
-            hinst,
-            font,
-            dpi,
-            "Repeat until stopped",
-            true,
-            18,
-            225,
-            134,
-            18,
-            ID_MP_RADIO_UNTIL,
-        );
-        let radio_times = make_radio(
-            page,
-            hinst,
-            font,
-            dpi,
-            "Repeat",
-            false,
-            158,
-            225,
-            56,
-            18,
-            ID_MP_RADIO_TIMES,
-        );
-        let edit_cycles = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
+        let grp_repeat = ui.groupbox("Cycle repeat", (8, 208, 428, 44));
+        let radio_until = ui.radio("Repeat until stopped", true, (18, 225, 134, 18), ID_MP_RADIO_UNTIL);
+        let radio_times = ui.radio("Repeat", false, (158, 225, 56, 18), ID_MP_RADIO_TIMES);
+        let edit_cycles = ui.ctrl(
             "EDIT",
             "1",
             ES_RIGHT as u32 | ES_NUMBER as u32 | WS_GROUP | WS_TABSTOP,
             WS_EX_CLIENTEDGE,
-            216,
-            222,
-            62,
-            21,
+            (216, 222, 62, 21),
             ID_MP_EDIT_CYCLES,
         );
-        let updown_cycles = create_updown(page, hinst, edit_cycles, ID_MP_UPDOWN_CYCLES, 1, 999_999);
-        let lbl_cycles = make_label(page, hinst, font, dpi, "cycles", 282, 225, 46, 16);
-
-        let timing = TimingWidgets::create(
-            page,
-            hinst,
-            font,
-            dpi,
-            18,
-            406,
-            ID_MP_CHK_TRAY,
-            ID_MP_COMBO_SD,
-            ID_MP_EDIT_SD1,
-            ID_MP_EDIT_SD2,
-            ID_MP_COMBO_TL,
-            ID_MP_EDIT_TL1,
-            ID_MP_EDIT_TL2,
-            ID_MP_COMBO_TL_UNIT,
-        );
-
-        let btn_save = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
-            "BUTTON",
-            "Save...",
-            BS_PUSHBUTTON as u32 | WS_TABSTOP,
-            0,
-            350,
-            208,
-            86,
-            21,
-            ID_MP_BTN_SAVE,
-        );
-        let btn_load = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
-            "BUTTON",
-            "Load...",
-            BS_PUSHBUTTON as u32 | WS_TABSTOP,
-            0,
-            350,
-            231,
-            86,
-            21,
-            ID_MP_BTN_LOAD,
-        );
-
-        let chk_advanced = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
-            "BUTTON",
-            "Advanced",
-            BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
-            0,
-            8,
-            256,
-            120,
-            20,
-            ID_MP_CHK_ADV,
-        );
-        let btn_help = create_ctrl(
-            page,
-            hinst,
-            font,
-            dpi,
-            "BUTTON",
-            "?",
-            BS_PUSHBUTTON as u32 | WS_TABSTOP,
-            0,
-            412,
-            255,
-            24,
-            21,
-            ID_MP_BTN_HELP,
-        );
+        let updown_cycles = ui.updown(edit_cycles, ID_MP_UPDOWN_CYCLES, 1, 999_999);
+        let lbl_cycles = ui.label("cycles", (282, 225, 46, 16));
 
         let mut mc = Self {
             list,
@@ -851,8 +484,6 @@ impl MultiControls {
             btn_record,
             btn_highlight,
             btn_jump,
-            btn_save,
-            btn_load,
             grp_point,
             lbl_x,
             edit_x,
@@ -906,16 +537,31 @@ impl MultiControls {
             edit_cycles,
             updown_cycles,
             lbl_cycles,
-            timing,
-            chk_advanced,
-            btn_help,
             selected_key_vk: 0x20,
+            selected_key_mods: 0,
+            points_visible: false,
+            configured_cols: None,
         };
         mc.configure_columns(false, dpi);
         mc
     }
 
+    pub fn color_group(&self) -> ColorControlGroup {
+        ColorControlGroup {
+            combo: self.combo_color,
+            edit_x: self.edit_cx,
+            edit_y: self.edit_cy,
+            btn_pick: self.btn_cpick,
+            edit_rgb: self.edit_crgb,
+            edit_tol: self.edit_ctol,
+            edit_tout: Some(self.edit_ctout),
+        }
+    }
+
     pub fn configure_columns(&mut self, advanced: bool, dpi: u32) {
+        if self.configured_cols == Some((advanced, dpi)) {
+            return;
+        }
         while self.col_count > 0 {
             unsafe {
                 SendMessageW(self.list, LVM_DELETECOLUMN, 0, 0);
@@ -973,123 +619,140 @@ impl MultiControls {
             }
         }
         self.col_count = cols.len();
+        self.configured_cols = Some((advanced, dpi));
     }
 
-    pub fn layout(&mut self, advanced: bool, dpi: u32, points: &[ClickPoint]) {
-        self.configure_columns(advanced, dpi);
+    pub fn layout_blocks(&mut self, dpi: u32, start_y: i32, wide: bool, prof: &ProfileConfig) -> i32 {
+        let mut y = start_y;
+        let show_adv = prof.show_advanced();
+        let show_points = prof.blocks.points;
+        self.points_visible = show_points;
+        let show_color = prof.blocks.point_color && show_adv;
+        let show_win = prof.blocks.window_binding && show_adv;
+        let show_cycles = prof.blocks.cycles;
 
-        if advanced {
-            move_ctrl(self.list, dpi, 8, 6, 444, 126);
-            move_ctrl(self.btn_pick_add, dpi, 460, 6, 96, 22);
-            move_ctrl(self.btn_add, dpi, 460, 30, 96, 22);
-            move_ctrl(self.btn_del, dpi, 460, 54, 96, 22);
-            move_ctrl(self.btn_up, dpi, 460, 78, 46, 22);
-            move_ctrl(self.btn_down, dpi, 510, 78, 46, 22);
-            move_ctrl(self.btn_clear, dpi, 460, 102, 96, 22);
-            move_ctrl(self.btn_record, dpi, 460, 136, 96, 23);
-            move_ctrl(self.btn_highlight, dpi, 460, 162, 96, 22);
-            move_ctrl(self.btn_jump, dpi, 460, 186, 96, 22);
-            move_ctrl(self.btn_save, dpi, 460, 214, 96, 22);
-            move_ctrl(self.btn_load, dpi, 460, 238, 96, 22);
+        if show_points {
+            self.configure_columns(show_adv, dpi);
+            if show_adv {
+                move_ctrl(self.list, dpi, 8, y, 444, 126);
+                move_ctrl(self.btn_pick_add, dpi, 460, y, 96, 22);
+                move_ctrl(self.btn_add, dpi, 460, y + 24, 96, 22);
+                move_ctrl(self.btn_del, dpi, 460, y + 48, 96, 22);
+                move_ctrl(self.btn_up, dpi, 460, y + 72, 46, 22);
+                move_ctrl(self.btn_down, dpi, 510, y + 72, 46, 22);
+                move_ctrl(self.btn_clear, dpi, 460, y + 96, 96, 22);
+                move_ctrl(self.btn_record, dpi, 460, y + 130, 96, 23);
+                move_ctrl(self.btn_highlight, dpi, 460, y + 156, 96, 22);
+                move_ctrl(self.btn_jump, dpi, 460, y + 180, 96, 22);
 
-            move_ctrl(self.grp_point, dpi, 8, 136, 444, 104);
-            set_window_text(self.grp_point, "Point && Macro Action");
-            move_ctrl(self.lbl_type, dpi, 18, 157, 40, 16);
-            set_window_text(self.lbl_type, "Action:");
-            move_ctrl(self.combo_action, dpi, 60, 154, 82, 150);
-            move_ctrl(self.lbl_btn, dpi, 148, 157, 36, 16);
-            set_window_text(self.lbl_btn, "Input:");
-            move_ctrl(self.combo_button, dpi, 186, 154, 72, 110);
-            move_ctrl(self.btn_pick_key, dpi, 186, 154, 72, 22);
-            move_ctrl(self.lbl_clicks, dpi, 264, 157, 38, 16);
-            move_ctrl(self.edit_clicks, dpi, 304, 154, 50, 21);
-            unsafe {
-                SendMessageW(self.updown_clicks, UDM_SETBUDDY, self.edit_clicks as usize, 0);
+                let py = y + 130;
+                move_ctrl(self.grp_point, dpi, 8, py, 444, 104);
+                set_window_text(self.grp_point, "Point && Macro Action");
+                move_ctrl(self.lbl_type, dpi, 18, py + 21, 40, 16);
+                set_window_text(self.lbl_type, "Action:");
+                move_ctrl(self.combo_action, dpi, 60, py + 18, 82, 150);
+                move_ctrl(self.lbl_btn, dpi, 148, py + 21, 36, 16);
+                set_window_text(self.lbl_btn, "Input:");
+                move_ctrl(self.combo_button, dpi, 186, py + 18, 72, 110);
+                move_ctrl(self.btn_pick_key, dpi, 186, py + 18, 72, 22);
+                move_ctrl(self.lbl_clicks, dpi, 264, py + 21, 38, 16);
+                move_ctrl(self.edit_clicks, dpi, 304, py + 18, 50, 21);
+                unsafe {
+                    SendMessageW(self.updown_clicks, UDM_SETBUDDY, self.edit_clicks as usize, 0);
+                }
+                move_ctrl(self.lbl_hold, dpi, 358, py + 21, 34, 16);
+                move_ctrl(self.edit_hold_ms, dpi, 394, py + 18, 48, 21);
+
+                move_ctrl(self.lbl_x, dpi, 18, py + 49, 14, 16);
+                move_ctrl(self.edit_x, dpi, 34, py + 46, 48, 21);
+                move_ctrl(self.lbl_y, dpi, 88, py + 49, 14, 16);
+                move_ctrl(self.edit_y, dpi, 104, py + 46, 48, 21);
+                move_ctrl(self.btn_pick_cur, dpi, 158, py + 45, 44, 23);
+                move_ctrl(self.lbl_x2, dpi, 212, py + 49, 36, 16);
+                move_ctrl(self.edit_x2, dpi, 250, py + 46, 48, 21);
+                move_ctrl(self.lbl_y2, dpi, 304, py + 49, 16, 16);
+                move_ctrl(self.edit_y2, dpi, 322, py + 46, 48, 21);
+                move_ctrl(self.btn_pick2, dpi, 376, py + 45, 56, 23);
+
+                move_ctrl(self.lbl_delay, dpi, 18, py + 77, 36, 16);
+                move_ctrl(self.edit_delay, dpi, 56, py + 74, 56, 21);
+                move_ctrl(self.lbl_ms1, dpi, 116, py + 77, 20, 16);
+                move_ctrl(self.chk_random, dpi, 146, py + 76, 104, 18);
+                move_ctrl(self.edit_delay_max, dpi, 254, py + 74, 56, 21);
+                move_ctrl(self.lbl_ms2, dpi, 314, py + 77, 22, 16);
+
+                y += 240;
+            } else {
+                move_ctrl(self.list, dpi, 8, y, 336, 116);
+                move_ctrl(self.btn_pick_add, dpi, 350, y, 86, 22);
+                move_ctrl(self.btn_add, dpi, 350, y + 24, 86, 22);
+                move_ctrl(self.btn_del, dpi, 350, y + 48, 86, 22);
+                move_ctrl(self.btn_up, dpi, 350, y + 72, 41, 22);
+                move_ctrl(self.btn_down, dpi, 395, y + 72, 41, 22);
+                move_ctrl(self.btn_clear, dpi, 350, y + 96, 86, 20);
+
+                let py = y + 120;
+                move_ctrl(self.grp_point, dpi, 8, py, 428, 78);
+                set_window_text(self.grp_point, "Point settings");
+                move_ctrl(self.lbl_x, dpi, 18, py + 23, 14, 16);
+                move_ctrl(self.edit_x, dpi, 34, py + 20, 52, 21);
+                move_ctrl(self.lbl_y, dpi, 92, py + 23, 14, 16);
+                move_ctrl(self.edit_y, dpi, 108, py + 20, 52, 21);
+                move_ctrl(self.btn_pick_cur, dpi, 166, py + 19, 48, 23);
+                move_ctrl(self.lbl_btn, dpi, 222, py + 23, 44, 16);
+                set_window_text(self.lbl_btn, "Button:");
+                move_ctrl(self.combo_button, dpi, 268, py + 19, 62, 110);
+                move_ctrl(self.lbl_type, dpi, 336, py + 23, 32, 16);
+                set_window_text(self.lbl_type, "Type:");
+                move_ctrl(self.combo_type, dpi, 370, py + 19, 58, 100);
+
+                move_ctrl(self.lbl_clicks, dpi, 18, py + 52, 38, 16);
+                move_ctrl(self.edit_clicks, dpi, 58, py + 49, 54, 21);
+                unsafe {
+                    SendMessageW(self.updown_clicks, UDM_SETBUDDY, self.edit_clicks as usize, 0);
+                }
+                move_ctrl(self.lbl_delay, dpi, 120, py + 52, 36, 16);
+                move_ctrl(self.edit_delay, dpi, 158, py + 49, 52, 21);
+                move_ctrl(self.lbl_ms1, dpi, 214, py + 52, 22, 16);
+                move_ctrl(self.chk_random, dpi, 246, py + 51, 104, 18);
+                move_ctrl(self.edit_delay_max, dpi, 354, py + 49, 52, 21);
+                move_ctrl(self.lbl_ms2, dpi, 410, py + 52, 20, 16);
+
+                y += 204;
             }
-            move_ctrl(self.lbl_hold, dpi, 360, 157, 28, 16);
-            move_ctrl(self.edit_hold_ms, dpi, 390, 154, 52, 21);
-
-            move_ctrl(self.lbl_x, dpi, 18, 185, 14, 16);
-            move_ctrl(self.edit_x, dpi, 34, 182, 48, 21);
-            move_ctrl(self.lbl_y, dpi, 88, 185, 14, 16);
-            move_ctrl(self.edit_y, dpi, 104, 182, 48, 21);
-            move_ctrl(self.btn_pick_cur, dpi, 158, 181, 44, 23);
-            move_ctrl(self.lbl_x2, dpi, 212, 185, 36, 16);
-            move_ctrl(self.edit_x2, dpi, 250, 182, 48, 21);
-            move_ctrl(self.lbl_y2, dpi, 304, 185, 16, 16);
-            move_ctrl(self.edit_y2, dpi, 322, 182, 48, 21);
-            move_ctrl(self.btn_pick2, dpi, 376, 181, 56, 23);
-
-            move_ctrl(self.lbl_delay, dpi, 18, 213, 36, 16);
-            move_ctrl(self.edit_delay, dpi, 56, 210, 56, 21);
-            move_ctrl(self.lbl_ms1, dpi, 116, 213, 20, 16);
-            move_ctrl(self.chk_random, dpi, 146, 212, 104, 18);
-            move_ctrl(self.edit_delay_max, dpi, 254, 210, 56, 21);
-            move_ctrl(self.lbl_ms2, dpi, 314, 213, 22, 16);
-
-            move_ctrl(self.grp_repeat, dpi, 8, 366, 548, 96);
-            set_window_text(self.grp_repeat, "Cycle repeat, Timing && Tray");
-            move_ctrl(self.radio_until, dpi, 18, 384, 134, 18);
-            move_ctrl(self.radio_times, dpi, 160, 384, 56, 18);
-            move_ctrl(self.edit_cycles, dpi, 218, 381, 62, 21);
-            unsafe {
-                SendMessageW(self.updown_cycles, UDM_SETBUDDY, self.edit_cycles as usize, 0);
-            }
-            move_ctrl(self.lbl_cycles, dpi, 284, 384, 46, 16);
-            move_ctrl(self.chk_advanced, dpi, 8, 466, 120, 20);
-            move_ctrl(self.btn_help, dpi, 532, 465, 24, 21);
-        } else {
-            move_ctrl(self.list, dpi, 8, 6, 336, 116);
-            move_ctrl(self.btn_pick_add, dpi, 350, 6, 86, 22);
-            move_ctrl(self.btn_add, dpi, 350, 30, 86, 22);
-            move_ctrl(self.btn_del, dpi, 350, 54, 86, 22);
-            move_ctrl(self.btn_up, dpi, 350, 78, 41, 22);
-            move_ctrl(self.btn_down, dpi, 395, 78, 41, 22);
-            move_ctrl(self.btn_clear, dpi, 350, 102, 86, 20);
-
-            move_ctrl(self.grp_point, dpi, 8, 126, 428, 78);
-            set_window_text(self.grp_point, "Point settings");
-            move_ctrl(self.lbl_x, dpi, 18, 149, 14, 16);
-            move_ctrl(self.edit_x, dpi, 34, 146, 52, 21);
-            move_ctrl(self.lbl_y, dpi, 92, 149, 14, 16);
-            move_ctrl(self.edit_y, dpi, 108, 146, 52, 21);
-            move_ctrl(self.btn_pick_cur, dpi, 166, 145, 48, 23);
-            move_ctrl(self.lbl_btn, dpi, 222, 149, 44, 16);
-            set_window_text(self.lbl_btn, "Button:");
-            move_ctrl(self.combo_button, dpi, 268, 145, 62, 110);
-            move_ctrl(self.lbl_type, dpi, 336, 149, 32, 16);
-            set_window_text(self.lbl_type, "Type:");
-            move_ctrl(self.combo_type, dpi, 370, 145, 58, 100);
-
-            move_ctrl(self.lbl_clicks, dpi, 18, 178, 38, 16);
-            move_ctrl(self.edit_clicks, dpi, 58, 175, 54, 21);
-            unsafe {
-                SendMessageW(self.updown_clicks, UDM_SETBUDDY, self.edit_clicks as usize, 0);
-            }
-            move_ctrl(self.lbl_delay, dpi, 120, 178, 36, 16);
-            move_ctrl(self.edit_delay, dpi, 158, 175, 52, 21);
-            move_ctrl(self.lbl_ms1, dpi, 214, 178, 22, 16);
-            move_ctrl(self.chk_random, dpi, 246, 177, 104, 18);
-            move_ctrl(self.edit_delay_max, dpi, 354, 175, 52, 21);
-            move_ctrl(self.lbl_ms2, dpi, 410, 178, 20, 16);
-
-            move_ctrl(self.grp_repeat, dpi, 8, 208, 336, 44);
-            set_window_text(self.grp_repeat, "Cycle repeat");
-            move_ctrl(self.radio_until, dpi, 18, 225, 134, 18);
-            move_ctrl(self.radio_times, dpi, 158, 225, 56, 18);
-            move_ctrl(self.edit_cycles, dpi, 216, 222, 62, 21);
-            unsafe {
-                SendMessageW(self.updown_cycles, UDM_SETBUDDY, self.edit_cycles as usize, 0);
-            }
-            move_ctrl(self.lbl_cycles, dpi, 282, 225, 46, 16);
-            move_ctrl(self.btn_save, dpi, 350, 208, 86, 21);
-            move_ctrl(self.btn_load, dpi, 350, 231, 86, 21);
-            move_ctrl(self.chk_advanced, dpi, 8, 256, 120, 20);
-            move_ctrl(self.btn_help, dpi, 412, 255, 24, 21);
         }
 
-        set_visible(self.combo_type, !advanced);
-        set_visible(self.combo_action, advanced);
+        for h in [
+            self.list,
+            self.btn_pick_add,
+            self.btn_add,
+            self.btn_del,
+            self.btn_up,
+            self.btn_down,
+            self.btn_clear,
+            self.grp_point,
+            self.lbl_x,
+            self.edit_x,
+            self.lbl_y,
+            self.edit_y,
+            self.btn_pick_cur,
+            self.lbl_btn,
+            self.combo_button,
+            self.lbl_type,
+            self.lbl_clicks,
+            self.edit_clicks,
+            self.updown_clicks,
+            self.lbl_delay,
+            self.edit_delay,
+            self.lbl_ms1,
+            self.chk_random,
+            self.edit_delay_max,
+            self.lbl_ms2,
+        ] {
+            set_visible(h, show_points);
+        }
+        set_visible(self.combo_type, show_points && !show_adv);
+        set_visible(self.combo_action, show_points && show_adv);
         for h in [
             self.btn_record,
             self.btn_highlight,
@@ -1101,6 +764,29 @@ impl MultiControls {
             self.lbl_y2,
             self.edit_y2,
             self.btn_pick2,
+        ] {
+            set_visible(h, show_points && show_adv);
+        }
+        set_visible(self.btn_pick_key, false);
+
+        if show_color {
+            move_ctrl(self.grp_color, dpi, 8, y, 548, 48);
+            move_ctrl(self.lbl_cond, dpi, 18, y + 21, 44, 16);
+            move_ctrl(self.combo_color, dpi, 64, y + 18, 104, 110);
+            move_ctrl(self.lbl_cx, dpi, 174, y + 21, 14, 16);
+            move_ctrl(self.edit_cx, dpi, 190, y + 18, 44, 21);
+            move_ctrl(self.lbl_cy, dpi, 238, y + 21, 14, 16);
+            move_ctrl(self.edit_cy, dpi, 254, y + 18, 44, 21);
+            move_ctrl(self.btn_cpick, dpi, 302, y + 17, 40, 23);
+            move_ctrl(self.edit_crgb, dpi, 346, y + 18, 58, 21);
+            move_ctrl(self.lbl_ctol, dpi, 406, y + 21, 26, 16);
+            move_ctrl(self.edit_ctol, dpi, 432, y + 18, 28, 21);
+            move_ctrl(self.lbl_ctout, dpi, 462, y + 21, 28, 16);
+            move_ctrl(self.edit_ctout, dpi, 492, y + 18, 40, 21);
+            move_ctrl(self.lbl_ctout_ms, dpi, 535, y + 21, 18, 16);
+            y += 54;
+        }
+        for h in [
             self.grp_color,
             self.lbl_cond,
             self.combo_color,
@@ -1115,104 +801,133 @@ impl MultiControls {
             self.lbl_ctout,
             self.edit_ctout,
             self.lbl_ctout_ms,
+        ] {
+            set_visible(h, show_color);
+        }
+
+        if show_win {
+            move_ctrl(self.grp_win, dpi, 8, y, 548, 46);
+            move_ctrl(self.chk_win, dpi, 18, y + 18, 130, 18);
+            move_ctrl(self.btn_pick_win, dpi, 154, y + 15, 66, 23);
+            move_ctrl(self.btn_clr_win, dpi, 224, y + 15, 46, 23);
+            move_ctrl(self.edit_win, dpi, 276, y + 16, 270, 21);
+            y += 52;
+        }
+        for h in [
             self.grp_win,
             self.chk_win,
             self.btn_pick_win,
             self.btn_clr_win,
             self.edit_win,
         ] {
-            set_visible(h, advanced);
+            set_visible(h, show_win);
         }
-        set_visible(self.btn_pick_key, false);
-        self.timing.set_all_visible(advanced);
 
-        let sel = self.selected_row();
-        self.rebuild_listview(points, advanced);
-        if let Some(idx) = sel.filter(|&i| i < points.len()) {
-            self.select_row(idx);
-            self.load_point_into_editor(&points[idx], advanced);
-        } else if !points.is_empty() {
-            self.select_row(0);
-            self.load_point_into_editor(&points[0], advanced);
-        } else {
-            self.load_point_into_editor(&ClickPoint::default(), advanced);
+        if show_cycles {
+            let rw = if wide { 548 } else { 428 };
+            move_ctrl(self.grp_repeat, dpi, 8, y, rw, 44);
+            move_ctrl(self.radio_until, dpi, 18, y + 17, 134, 18);
+            move_ctrl(self.radio_times, dpi, 158, y + 17, 56, 18);
+            move_ctrl(self.edit_cycles, dpi, 216, y + 14, 62, 21);
+            unsafe {
+                SendMessageW(self.updown_cycles, UDM_SETBUDDY, self.edit_cycles as usize, 0);
+            }
+            move_ctrl(self.lbl_cycles, dpi, 282, y + 17, 46, 16);
+            y += 50;
         }
+        for h in [
+            self.grp_repeat,
+            self.radio_until,
+            self.radio_times,
+            self.edit_cycles,
+            self.updown_cycles,
+            self.lbl_cycles,
+        ] {
+            set_visible(h, show_cycles);
+        }
+
+        if show_points {
+            let sel = self.selected_row();
+            self.rebuild_listview(&prof.points, show_adv);
+            if let Some(idx) = sel.filter(|&i| i < prof.points.len()) {
+                self.select_row(idx);
+                self.load_point_into_editor(&prof.points[idx], show_adv);
+            } else if !prof.points.is_empty() {
+                self.select_row(0);
+                self.load_point_into_editor(&prof.points[0], show_adv);
+            } else {
+                self.load_point_into_editor(&ClickPoint::default(), show_adv);
+            }
+        }
+
+        y
     }
 
-    pub fn apply_config(&mut self, cfg: &AppConfig, dpi: u32) {
-        let adv = cfg.multi_adv.expanded;
-        set_check(self.chk_advanced, adv);
+    pub fn apply_profile(&mut self, prof: &ProfileConfig, dpi: u32) {
+        let adv = prof.show_advanced();
+        self.points_visible = prof.blocks.points;
         set_check(
             self.radio_until,
-            cfg.multi_repeat_mode == RepeatMode::UntilStopped,
+            prof.multi_repeat_mode == RepeatMode::UntilStopped,
         );
-        set_check(
-            self.radio_times,
-            cfg.multi_repeat_mode == RepeatMode::Times,
-        );
-        set_window_text(self.edit_cycles, &cfg.multi_repeat_times.max(1).to_string());
+        set_check(self.radio_times, prof.multi_repeat_mode == RepeatMode::Times);
+        set_window_text(self.edit_cycles, &prof.multi_repeat_times.max(1).to_string());
         unsafe {
             SendMessageW(
                 self.updown_cycles,
                 UDM_SETPOS32,
                 0,
-                cfg.multi_repeat_times.max(1) as LPARAM,
+                prof.multi_repeat_times.max(1) as LPARAM,
             );
         }
-
-        set_check(self.chk_win, cfg.multi_adv.window_binding.enabled);
-        set_window_text(self.edit_win, &cfg.multi_adv.window_binding.display_label());
-        self.timing.load(
-            &cfg.multi_adv.start_delay,
-            &cfg.multi_adv.time_limit,
-            cfg.minimize_to_tray,
-        );
-        self.layout(adv, dpi, &cfg.points);
-        self.update_buttons_enabled(cfg.points.len(), self.selected_row(), false, adv);
+        set_check(self.chk_win, prof.window_binding.enabled);
+        set_window_text(self.edit_win, &prof.window_binding.display_label());
+        self.rebuild_listview(&prof.points, adv);
+        if !prof.points.is_empty() {
+            self.select_row(0);
+            self.load_point_into_editor(&prof.points[0], adv);
+        } else {
+            self.load_point_into_editor(&ClickPoint::default(), adv);
+        }
+        self.update_buttons_enabled(prof.points.len(), self.selected_row(), false, adv);
+        let _ = dpi;
     }
 
+    #[cfg(feature = "hints")]
     pub fn register_tooltips(&self, tt: &TooltipManager) {
-        tt.add(
+        tt.set(
             self.btn_pick_add,
             "Свернуть окно и кликнуть по экрану, чтобы сразу добавить новый шаг.",
         );
-        tt.add(
+        tt.set(
             self.btn_record,
-            "Запись макроса: клики, удержания (>=180 мс), перетаскивания (>8 px), скролл и клавиши с реальными паузами. Стоп: Esc или горячая клавиша.",
+            "Запись макроса: клики, удержания (>=180 мс), перетаскивания (>8 px), скролл и комбинации клавиш (Ctrl/Shift/Alt) с паузами. Стоп: Esc или хоткей.",
         );
-        tt.add(
+        tt.set(
             self.btn_highlight,
             "Подсветить на экране прицел (1.2 с) или линию перетаскивания для выбранного шага.",
         );
-        tt.add(
+        tt.set(
             self.btn_jump,
             "Мгновенно переместить курсор в координаты выбранного шага.",
         );
-        tt.add(
-            self.btn_save,
-            "Сохранить шаги Multi-Point, повторы, привязку к окну и тайминги в .ini профиль.",
-        );
-        tt.add(
-            self.btn_load,
-            "Загрузить .ini профиль Multi-Point без изменения настроек Single Point и хоткея.",
-        );
-        let action_tip = "Тип шага: Single, Double, Hold (Hold мс), Drag (X,Y -> X2,Y2), Scroll Up/Dn (шаги) или Key (клавиша).";
+        let action_tip = "Тип шага: Single, Double, Hold (Hold мс), Drag (X,Y -> X2,Y2), Scroll Up/Dn (шаги) или Key (клавиша/комбинация).";
         for h in [self.lbl_type, self.combo_action] {
-            tt.add(h, action_tip);
+            tt.set(h, action_tip);
         }
-        tt.add(
+        tt.set(
             self.btn_pick_key,
-            "Выбрать клавишу клавиатуры для удержания в шаге Key.",
+            "Выбрать клавишу клавиатуры или комбинацию с Ctrl/Shift/Alt для шага Key.",
         );
         let hold_tip = "Время удержания кнопки/клавиши (Hold, мс) или длительность перетаскивания (Dur, мс).";
         for h in [self.lbl_hold, self.edit_hold_ms] {
-            tt.add(h, hold_tip);
+            tt.set(h, hold_tip);
         }
         let drag_tip = "Конечные координаты перетаскивания (используются для действия Drag).";
         for h in [self.lbl_x2, self.edit_x2, self.lbl_y2, self.edit_y2, self.btn_pick2] {
-            tt.add(h, drag_tip);
+            tt.set(h, drag_tip);
         }
-        tt.add(
+        tt.set(
             self.chk_random,
             "Случайная пауза после шага в диапазоне от Delay до указанного максимума (мс).",
         );
@@ -1224,36 +939,30 @@ impl MultiControls {
             self.edit_cy,
             self.edit_crgb,
         ] {
-            tt.add(h, color_tip);
+            tt.set(h, color_tip);
         }
-        tt.add(self.btn_cpick, "Выбрать пиксель на экране и его цвет #RRGGBB.");
+        tt.set(self.btn_cpick, "Выбрать пиксель на экране и его цвет #RRGGBB.");
         for h in [self.lbl_ctol, self.edit_ctol] {
-            tt.add(
+            tt.set(
                 h,
                 "Допустимое отклонение по каждому каналу RGB (0 = точное совпадение, 255 = любой цвет).",
             );
         }
         for h in [self.lbl_ctout, self.edit_ctout] {
-            tt.add(
+            tt.set(
                 h,
                 "Таймаут ожидания (мс) для 'Wait color': 0 — ждать бесконечно; >0 — пропустить шаг по таймауту.",
             );
         }
-        tt.add(
+        tt.set(
             self.chk_win,
             "Отсчитывать координаты X/Y от клиентской области привязанного окна.",
         );
-        tt.add(
+        tt.set(
             self.btn_pick_win,
             "Выбрать целевое окно на экране для относительных координат (находится даже после перезапуска).",
         );
-        tt.add(self.btn_clr_win, "Отвязать окно и вернуть экранные координаты.");
-        tt.add(
-            self.chk_advanced,
-            "Показать/скрыть чекбоксы шагов, Record, Highlight/Jump, Drag/Hold/Key, триггер цвета, привязку к окну и тайминги.",
-        );
-        tt.add(self.btn_help, "Открыть краткую памятку по функциям.");
-        self.timing.register_tooltips(tt);
+        tt.set(self.btn_clr_win, "Отвязать окно и вернуть экранные координаты.");
     }
 
     pub fn rebuild_listview(&self, points: &[ClickPoint], advanced: bool) {
@@ -1298,9 +1007,7 @@ impl MultiControls {
         if advanced {
             set_lv_cell(self.list, row, 2, pt.action.label());
             let input_str = match pt.action {
-                PointAction::KeyPress => {
-                    vk_name(pt.key_vk).unwrap_or_else(|| format!("VK_{:#X}", pt.key_vk))
-                }
+                PointAction::KeyPress => format_key_combo(pt.key_mods, pt.key_vk),
                 PointAction::ScrollUp | PointAction::ScrollDown => "-".to_string(),
                 _ => pt.button.label().to_string(),
             };
@@ -1336,12 +1043,13 @@ impl MultiControls {
                 SendMessageW(self.list, LVM_SETITEMSTATE, row, &item as *const _ as LPARAM);
             }
         } else {
-            set_lv_cell(self.list, row, 2, pt.button.label());
-            let t_label = match pt.action {
-                PointAction::Double => "Double",
-                _ => pt.action.label(),
+            let btn_lbl = if pt.action == PointAction::KeyPress {
+                "-"
+            } else {
+                pt.button.label()
             };
-            set_lv_cell(self.list, row, 3, t_label);
+            set_lv_cell(self.list, row, 2, btn_lbl);
+            set_lv_cell(self.list, row, 3, pt.action.label());
             set_lv_cell(self.list, row, 4, &pt.clicks.max(1).to_string());
             set_lv_cell(self.list, row, 5, &format_delay_cell(pt));
         }
@@ -1378,14 +1086,17 @@ impl MultiControls {
 
     pub fn load_point_into_editor(&mut self, pt: &ClickPoint, advanced: bool) {
         self.selected_key_vk = pt.key_vk;
+        self.selected_key_mods = pt.key_mods;
         set_window_text(self.edit_x, &pt.x.to_string());
         set_window_text(self.edit_y, &pt.y.to_string());
         set_window_text(self.edit_x2, &pt.x2.to_string());
         set_window_text(self.edit_y2, &pt.y2.to_string());
         set_window_text(self.edit_hold_ms, &pt.hold_ms.max(1).to_string());
         set_combo_button(self.combo_button, pt.button);
-        let key_label = vk_name(pt.key_vk).unwrap_or_else(|| "SPACE".to_string());
-        set_window_text(self.btn_pick_key, &key_label);
+        set_window_text(
+            self.btn_pick_key,
+            &format_key_combo(pt.key_mods, pt.key_vk),
+        );
 
         set_combo_sel(
             self.combo_type,
@@ -1409,24 +1120,18 @@ impl MultiControls {
 
         if advanced {
             self.refresh_action_fields(pt.action);
-            load_color_trigger_controls(
-                &pt.color,
-                self.combo_color,
-                self.edit_cx,
-                self.edit_cy,
-                self.btn_cpick,
-                self.edit_crgb,
-                self.edit_ctol,
-                Some(self.edit_ctout),
-            );
+            load_color_trigger_controls(&pt.color, &self.color_group());
         } else {
-            set_visible(self.combo_button, true);
-            set_visible(self.btn_pick_key, false);
+            if self.points_visible {
+                set_visible(self.combo_button, true);
+                set_visible(self.btn_pick_key, false);
+            }
             set_enabled(self.edit_x, true);
             set_enabled(self.edit_y, true);
             set_enabled(self.btn_pick_cur, true);
             set_enabled(self.combo_button, true);
             set_enabled(self.edit_clicks, true);
+            set_window_text(self.lbl_clicks, "Clicks:");
         }
     }
 
@@ -1436,8 +1141,10 @@ impl MultiControls {
         let is_hold_or_drag = matches!(action, PointAction::Hold | PointAction::Drag | PointAction::KeyPress);
         let is_scroll = matches!(action, PointAction::ScrollUp | PointAction::ScrollDown);
 
-        set_visible(self.combo_button, !is_key);
-        set_visible(self.btn_pick_key, is_key);
+        if self.points_visible {
+            set_visible(self.combo_button, !is_key);
+            set_visible(self.btn_pick_key, is_key);
+        }
         set_enabled(self.combo_button, !is_scroll);
         set_enabled(self.edit_x, !is_key);
         set_enabled(self.edit_y, !is_key);
@@ -1469,6 +1176,7 @@ impl MultiControls {
         pt.y2 = get_window_text(self.edit_y2).trim().parse().unwrap_or(fallback.y2);
         pt.button = get_combo_button(self.combo_button);
         pt.key_vk = self.selected_key_vk;
+        pt.key_mods = self.selected_key_mods;
         pt.hold_ms = get_window_text(self.edit_hold_ms)
             .trim()
             .parse::<u64>()
@@ -1493,14 +1201,7 @@ impl MultiControls {
 
         if advanced {
             let cond = get_color_condition_combo(self.combo_color);
-            if let Ok(c) = parse_color_trigger_strict(
-                cond,
-                self.edit_cx,
-                self.edit_cy,
-                self.edit_crgb,
-                self.edit_ctol,
-                Some(self.edit_ctout),
-            ) {
+            if let Ok(c) = parse_color_trigger_strict(cond, &self.color_group()) {
                 pt.color = c;
             } else {
                 pt.color.condition = cond;
@@ -1525,14 +1226,12 @@ impl MultiControls {
         set_enabled(self.btn_up, !running && can_up);
         set_enabled(self.btn_down, !running && can_down);
         set_enabled(self.btn_clear, !running && len > 0);
-        set_enabled(self.btn_save, !running && len > 0);
-        set_enabled(self.btn_load, !running);
         set_enabled(self.btn_record, !running);
         set_enabled(self.btn_highlight, !running && has_sel);
         set_enabled(self.btn_jump, !running && has_sel);
         set_enabled(self.btn_pick_win, !running && advanced);
         set_enabled(self.btn_clr_win, !running && advanced);
-        if !running && advanced {
+        if !running && advanced && self.points_visible {
             let cur_act = idx_to_action(get_combo_sel(self.combo_action));
             self.refresh_action_fields(cur_act);
         } else if running {
@@ -1541,125 +1240,120 @@ impl MultiControls {
         }
     }
 
-    pub fn sync_lenient(&self, cfg: &mut AppConfig) {
-        cfg.multi_adv.expanded = is_checked(self.chk_advanced);
-        cfg.multi_repeat_mode = if is_checked(self.radio_times) {
-            RepeatMode::Times
-        } else {
-            RepeatMode::UntilStopped
-        };
-        if let Ok(n) = get_window_text(self.edit_cycles).trim().parse::<u32>() {
-            if n > 0 {
-                cfg.multi_repeat_times = n;
+    pub fn sync_lenient(&self, prof: &mut ProfileConfig) {
+        if prof.blocks.cycles {
+            prof.multi_repeat_mode = if is_checked(self.radio_times) {
+                RepeatMode::Times
+            } else {
+                RepeatMode::UntilStopped
+            };
+            if let Ok(n) = get_window_text(self.edit_cycles).trim().parse::<u32>()
+                && n > 0
+            {
+                prof.multi_repeat_times = n;
             }
         }
-        cfg.multi_adv.window_binding.enabled = is_checked(self.chk_win);
-        let (sd, tl) = self.timing.read_lenient(&cfg.multi_adv.time_limit);
-        cfg.multi_adv.start_delay = sd;
-        cfg.multi_adv.time_limit = tl;
-        cfg.minimize_to_tray = is_checked(self.timing.chk_tray);
+        if prof.blocks.window_binding && prof.show_advanced() {
+            prof.window_binding.enabled = is_checked(self.chk_win);
+        }
     }
 
-    pub fn build_job(&self, cfg: &mut AppConfig) -> Result<MultiClickJob, String> {
-        let adv = is_checked(self.chk_advanced);
-        if let Some(idx) = self.selected_row() {
-            if idx < cfg.points.len() {
-                let x = get_window_text(self.edit_x)
+    pub fn build_job(
+        &self,
+        prof: &mut ProfileConfig,
+        timing: &TimingWidgets,
+    ) -> Result<MultiClickJob, String> {
+        let adv = prof.show_advanced();
+        let use_point_color = prof.blocks.point_color && adv;
+        if let Some(idx) = self.selected_row()
+            && idx < prof.points.len()
+        {
+            let x = get_window_text(self.edit_x)
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| "Invalid X coordinate in selected point.".to_string())?;
+            let y = get_window_text(self.edit_y)
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| "Invalid Y coordinate in selected point.".to_string())?;
+            let x2 = if adv {
+                get_window_text(self.edit_x2)
                     .trim()
                     .parse::<i32>()
-                    .map_err(|_| "Invalid X coordinate in selected point.".to_string())?;
-                let y = get_window_text(self.edit_y)
+                    .map_err(|_| "Invalid X2 coordinate in selected point.".to_string())?
+            } else {
+                prof.points[idx].x2
+            };
+            let y2 = if adv {
+                get_window_text(self.edit_y2)
                     .trim()
                     .parse::<i32>()
-                    .map_err(|_| "Invalid Y coordinate in selected point.".to_string())?;
-                let x2 = if adv {
-                    get_window_text(self.edit_x2)
-                        .trim()
-                        .parse::<i32>()
-                        .map_err(|_| "Invalid X2 coordinate in selected point.".to_string())?
-                } else {
-                    cfg.points[idx].x2
-                };
-                let y2 = if adv {
-                    get_window_text(self.edit_y2)
-                        .trim()
-                        .parse::<i32>()
-                        .map_err(|_| "Invalid Y2 coordinate in selected point.".to_string())?
-                } else {
-                    cfg.points[idx].y2
-                };
-                let clicks = get_window_text(self.edit_clicks)
-                    .trim()
-                    .parse::<u32>()
-                    .map_err(|_| "Invalid clicks/steps count in selected point.".to_string())?;
-                if clicks == 0 {
-                    return Err("Clicks/steps count must be at least 1.".to_string());
-                }
-                let delay_ms = get_window_text(self.edit_delay)
+                    .map_err(|_| "Invalid Y2 coordinate in selected point.".to_string())?
+            } else {
+                prof.points[idx].y2
+            };
+            let clicks = get_window_text(self.edit_clicks)
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| "Invalid clicks/steps count in selected point.".to_string())?;
+            if clicks == 0 {
+                return Err("Clicks/steps count must be at least 1.".to_string());
+            }
+            let delay_ms = get_window_text(self.edit_delay)
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| "Invalid delay (ms) in selected point.".to_string())?;
+            let random_delay = is_checked(self.chk_random);
+            let delay_max_ms = if random_delay {
+                get_window_text(self.edit_delay_max)
                     .trim()
                     .parse::<u64>()
-                    .map_err(|_| "Invalid delay (ms) in selected point.".to_string())?;
-                let random_delay = is_checked(self.chk_random);
-                let delay_max_ms = if random_delay {
-                    get_window_text(self.edit_delay_max)
-                        .trim()
-                        .parse::<u64>()
-                        .map_err(|_| "Invalid max random delay (ms).".to_string())?
-                } else {
-                    cfg.points[idx].delay_max_ms
-                };
-                let hold_ms = if adv {
-                    get_window_text(self.edit_hold_ms)
-                        .trim()
-                        .parse::<u64>()
-                        .map_err(|_| "Invalid hold/duration (ms).".to_string())?
-                        .max(1)
-                } else {
-                    cfg.points[idx].hold_ms
-                };
-                let color = if adv {
-                    let cond = get_color_condition_combo(self.combo_color);
-                    parse_color_trigger_strict(
-                        cond,
-                        self.edit_cx,
-                        self.edit_cy,
-                        self.edit_crgb,
-                        self.edit_ctol,
-                        Some(self.edit_ctout),
-                    )?
-                } else {
-                    cfg.points[idx].color
-                };
+                    .map_err(|_| "Invalid max random delay (ms).".to_string())?
+            } else {
+                prof.points[idx].delay_max_ms
+            };
+            let hold_ms = if adv {
+                get_window_text(self.edit_hold_ms)
+                    .trim()
+                    .parse::<u64>()
+                    .map_err(|_| "Invalid hold/duration (ms).".to_string())?
+                    .max(1)
+            } else {
+                prof.points[idx].hold_ms
+            };
+            let color = if use_point_color {
+                let cond = get_color_condition_combo(self.combo_color);
+                parse_color_trigger_strict(cond, &self.color_group())?
+            } else {
+                prof.points[idx].color
+            };
 
-                let mut updated = self.read_point_lenient(&cfg.points[idx], adv);
-                updated.x = x;
-                updated.y = y;
-                updated.x2 = x2;
-                updated.y2 = y2;
-                updated.clicks = clicks;
-                updated.delay_ms = delay_ms.max(1);
-                updated.random_delay = random_delay;
-                updated.delay_max_ms = delay_max_ms.max(1);
-                updated.hold_ms = hold_ms;
-                updated.color = color;
-                cfg.points[idx] = updated;
-                self.update_row(idx, &cfg.points[idx], adv);
+            let mut updated = self.read_point_lenient(&prof.points[idx], adv);
+            updated.x = x;
+            updated.y = y;
+            updated.x2 = x2;
+            updated.y2 = y2;
+            updated.clicks = clicks;
+            updated.delay_ms = delay_ms.max(1);
+            updated.random_delay = random_delay;
+            updated.delay_max_ms = delay_max_ms.max(1);
+            updated.hold_ms = hold_ms;
+            updated.color = color;
+            prof.points[idx] = updated;
+            {
+                let _guard = SuppressEditGuard::enter();
+                self.update_row(idx, &prof.points[idx], adv);
             }
         }
 
-        if cfg.points.is_empty() {
+        if prof.points.is_empty() {
             return Err("Add at least one point before starting Multi-Point mode.".to_string());
         }
-        if adv && !cfg.points.iter().any(|p| p.enabled) {
+        if adv && !prof.points.iter().any(|p| p.enabled) {
             return Err("Enable at least one point checkbox before starting.".to_string());
         }
 
-        let repeat_mode = if is_checked(self.radio_times) {
-            RepeatMode::Times
-        } else {
-            RepeatMode::UntilStopped
-        };
-        let repeat_cycles = if repeat_mode == RepeatMode::Times {
+        let repeat_cycles = if prof.blocks.cycles && is_checked(self.radio_times) {
             let n = get_window_text(self.edit_cycles)
                 .trim()
                 .parse::<u32>()
@@ -1672,17 +1366,13 @@ impl MultiControls {
             None
         };
 
-        let (start_delay, time_limit) = if adv {
-            self.timing.read_strict(&cfg.multi_adv.time_limit)?
-        } else {
-            (
-                crate::config::StartDelayConfig::default(),
-                crate::config::TimeLimitConfig::default(),
-            )
-        };
+        let use_sd = prof.blocks.start_delay && adv;
+        let use_tl = prof.blocks.time_limit && adv;
+        let (start_delay, time_limit) =
+            timing.read_strict(&prof.start_delay, &prof.time_limit, use_sd, use_tl)?;
 
-        let mut binding = cfg.multi_adv.window_binding.clone();
-        binding.enabled = adv && is_checked(self.chk_win);
+        let mut binding = prof.window_binding.clone();
+        binding.enabled = prof.blocks.window_binding && adv && is_checked(self.chk_win);
         if binding.enabled
             && binding.exe_name.is_empty()
             && binding.class_name.is_empty()
@@ -1691,20 +1381,22 @@ impl MultiControls {
             return Err("Pick a target window or uncheck 'Relative to window'.".to_string());
         }
 
-        self.sync_lenient(cfg);
+        self.sync_lenient(prof);
 
-        let points_to_run = if adv {
-            cfg.points.clone()
-        } else {
-            cfg.points
-                .iter()
-                .map(|p| {
-                    let mut c = p.clone();
+        let points_to_run: Vec<ClickPoint> = prof
+            .points
+            .iter()
+            .map(|p| {
+                let mut c = p.clone();
+                if !adv {
                     c.enabled = true;
-                    c
-                })
-                .collect()
-        };
+                }
+                if !use_point_color {
+                    c.color.condition = ColorCondition::Off;
+                }
+                c
+            })
+            .collect();
 
         Ok(MultiClickJob {
             points: points_to_run,

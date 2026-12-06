@@ -85,7 +85,11 @@ impl TrayManager {
                 return 0;
             }
             let lbl_show = to_wide("Show Window");
-            let lbl_toggle = to_wide(if is_running { "Stop Clicking" } else { "Start Clicking" });
+            let lbl_toggle = to_wide(if is_running {
+                "Stop Clicking"
+            } else {
+                "Start Clicking"
+            });
             let lbl_exit = to_wide("Exit");
 
             AppendMenuW(menu, MF_STRING, TRAY_CMD_SHOW, lbl_show.as_ptr());

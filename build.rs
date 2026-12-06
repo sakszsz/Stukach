@@ -41,7 +41,7 @@ fn push_utf16_nul(buf: &mut Vec<u8>, s: &str) {
 }
 
 fn align4(buf: &mut Vec<u8>) {
-    while buf.len() % 4 != 0 {
+    while !buf.len().is_multiple_of(4) {
         buf.push(0);
     }
 }

@@ -8,14 +8,15 @@ use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
     KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
-    MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
-    MOUSEINPUT, MapVirtualKeyW, SendInput,
+    MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+    MOUSEEVENTF_WHEEL, MOUSEINPUT, MapVirtualKeyW, SendInput, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, PostMessageW, SetCursorPos, WM_APP};
 
 use crate::config::{
-    ClickPoint, ClickType, ColorCondition, ColorTrigger, IntervalMode, MouseButton, PointAction,
-    StartDelayConfig, StartDelayMode, TimeLimitConfig, TimeLimitMode, WindowBinding,
+    ClickPoint, ClickType, ColorCondition, ColorTrigger, IntervalMode, KEY_MOD_ALT, KEY_MOD_CTRL,
+    KEY_MOD_SHIFT, MouseButton, PointAction, StartDelayConfig, StartDelayMode, TimeLimitConfig,
+    TimeLimitMode, WindowBinding,
 };
 use crate::win_probe::{
     color_matches, read_screen_pixel, resolve_window, window_client_to_screen,
@@ -117,6 +118,8 @@ pub struct ClickerController {
     running: Arc<AtomicBool>,
     stop_signal: Arc<(Mutex<bool>, Condvar)>,
     telemetry: Arc<ClickerTelemetry>,
+    next_job_id: usize,
+    active_job_id: usize,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -126,6 +129,8 @@ impl ClickerController {
             running: Arc::new(AtomicBool::new(false)),
             stop_signal: Arc::new((Mutex::new(false), Condvar::new())),
             telemetry: Arc::new(ClickerTelemetry::new()),
+            next_job_id: 0,
+            active_job_id: 0,
             worker: None,
         }
     }
@@ -134,12 +139,20 @@ impl ClickerController {
         self.running.load(Ordering::Acquire)
     }
 
+    pub fn active_job_id(&self) -> usize {
+        self.active_job_id
+    }
+
     pub fn telemetry(&self) -> &ClickerTelemetry {
         &self.telemetry
     }
 
     pub fn start(&mut self, notify_hwnd: HWND, job: ClickJob) {
         self.stop();
+
+        let job_id = self.next_job_id.wrapping_add(1).max(1);
+        self.next_job_id = job_id;
+        self.active_job_id = job_id;
 
         if let Ok(mut stop_flag) = self.stop_signal.0.lock() {
             *stop_flag = false;
@@ -169,7 +182,7 @@ impl ClickerController {
             let finished_naturally = running.swap(false, Ordering::AcqRel);
             if finished_naturally {
                 unsafe {
-                    PostMessageW(hwnd_raw as HWND, WM_APP_CLICKER_STOPPED, 0, 0);
+                    PostMessageW(hwnd_raw as HWND, WM_APP_CLICKER_STOPPED, job_id, 0);
                 }
             }
         });
@@ -186,6 +199,7 @@ impl ClickerController {
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
+        self.active_job_id = 0;
         self.telemetry.set_phase(ClickerPhase::Idle, 0);
     }
 }
@@ -278,30 +292,30 @@ impl TimeControlState {
             }
         }
 
-        if let Some((work_s, pause_s)) = self.work_pause {
-            if self.work_started.elapsed().as_secs() >= work_s {
-                for rem in (1..=pause_s).rev() {
-                    if !running.load(Ordering::Acquire) {
-                        return false;
-                    }
-                    if let Some((start_m, end_m)) = self.schedule {
-                        let (ch, cm, _) = current_local_time_hms();
-                        if !is_in_schedule_window(ch * 60 + cm, start_m, end_m) {
-                            return false;
-                        }
-                    }
-                    if let Some(dl) = self.deadline {
-                        if Instant::now() >= dl {
-                            return false;
-                        }
-                    }
-                    telemetry.set_phase(ClickerPhase::PausedWorkCycle, rem);
-                    if !interruptible_sleep(running, stop_signal, 1_000) {
+        if let Some((work_s, pause_s)) = self.work_pause
+            && self.work_started.elapsed().as_secs() >= work_s
+        {
+            for rem in (1..=pause_s).rev() {
+                if !running.load(Ordering::Acquire) {
+                    return false;
+                }
+                if let Some((start_m, end_m)) = self.schedule {
+                    let (ch, cm, _) = current_local_time_hms();
+                    if !is_in_schedule_window(ch * 60 + cm, start_m, end_m) {
                         return false;
                     }
                 }
-                self.work_started = Instant::now();
+                if let Some(dl) = self.deadline
+                    && Instant::now() >= dl
+                {
+                    return false;
+                }
+                telemetry.set_phase(ClickerPhase::PausedWorkCycle, rem);
+                if !interruptible_sleep(running, stop_signal, 1_000) {
+                    return false;
+                }
             }
+            self.work_started = Instant::now();
         }
 
         if let Some(dl) = self.deadline {
@@ -355,7 +369,7 @@ fn wait_start_delay(
             return true;
         }
         let rem_ms = deadline.duration_since(now).as_millis() as u64;
-        telemetry.set_phase(ClickerPhase::Countdown, (rem_ms + 999) / 1000);
+        telemetry.set_phase(ClickerPhase::Countdown, rem_ms.div_ceil(1000));
         let step = rem_ms.min(250);
         if !interruptible_sleep(running, stop_signal, step) {
             return false;
@@ -404,17 +418,17 @@ fn check_color_trigger(
                 let Some(rem) = time_ctrl.remaining_if_active() else {
                     return ColorEval::Stopped;
                 };
-                if let Some(px) = read_screen_pixel(screen_coords.0, screen_coords.1) {
-                    if color_matches(px, trigger.rgb, trigger.tolerance) {
-                        telemetry.set_phase(ClickerPhase::Running, rem);
-                        return ColorEval::Proceed;
-                    }
+                if let Some(px) = read_screen_pixel(screen_coords.0, screen_coords.1)
+                    && color_matches(px, trigger.rgb, trigger.tolerance)
+                {
+                    telemetry.set_phase(ClickerPhase::Running, rem);
+                    return ColorEval::Proceed;
                 }
-                if let Some(dl) = deadline {
-                    if Instant::now() >= dl {
-                        telemetry.set_phase(ClickerPhase::Running, rem);
-                        return ColorEval::Skip;
-                    }
+                if let Some(dl) = deadline
+                    && Instant::now() >= dl
+                {
+                    telemetry.set_phase(ClickerPhase::Running, rem);
+                    return ColorEval::Skip;
                 }
                 telemetry.set_phase(ClickerPhase::WaitingColor, 0);
                 if !interruptible_sleep(running, stop_signal, 15) {
@@ -463,10 +477,10 @@ fn run_single_loop(
     let mut count: u64 = 0;
 
     while running.load(Ordering::Acquire) {
-        if let Some(limit) = job.repeat_times {
-            if count >= limit {
-                break;
-            }
+        if let Some(limit) = job.repeat_times
+            && count >= limit
+        {
+            break;
         }
         if !time_ctrl.check_and_wait(running, stop_signal, telemetry) {
             break;
@@ -502,7 +516,6 @@ fn run_single_loop(
             }
         });
 
-        let guard = ActiveInputGuard::default();
         send_mouse_click(job.button, target_coords);
         if job.click_type == ClickType::Double {
             if !interruptible_sleep(running, stop_signal, DOUBLE_CLICK_GAP_MS) {
@@ -510,15 +523,14 @@ fn run_single_loop(
             }
             send_mouse_click(job.button, target_coords);
         }
-        drop(guard);
 
         count += 1;
         telemetry.clicks_done.store(count, Ordering::Release);
 
-        if let Some(limit) = job.repeat_times {
-            if count >= limit {
-                break;
-            }
+        if let Some(limit) = job.repeat_times
+            && count >= limit
+        {
+            break;
         }
 
         let delay_ms = match job.interval_mode {
@@ -549,33 +561,40 @@ fn run_multi_loop(
     }
 
     let mut time_ctrl = TimeControlState::new(&job.time_limit, rng);
+    let mut cached_binding = job.window_binding.clone();
     let mut cycle: u64 = 0;
     let mut clicks_total: u64 = 0;
     let total_points = active_points.len();
 
     while running.load(Ordering::Acquire) {
-        if let Some(limit) = job.repeat_cycles {
-            if cycle >= limit {
-                break;
-            }
+        if let Some(limit) = job.repeat_cycles
+            && cycle >= limit
+        {
+            break;
         }
 
         let is_last_cycle = job.repeat_cycles.is_some_and(|limit| cycle + 1 >= limit);
         let mut did_step_or_timeout = false;
+        let mut aborted_by_missing_window = false;
 
         for (pt_idx, pt) in active_points.iter().enumerate() {
             if !time_ctrl.check_and_wait(running, stop_signal, telemetry) {
                 return;
             }
 
-            let bound_hwnd = if job.window_binding.enabled {
-                match resolve_window(&job.window_binding) {
-                    Some(h) => Some(h),
+            let bound_hwnd = if cached_binding.enabled {
+                match resolve_window(&cached_binding) {
+                    Some(h) => {
+                        cached_binding.hwnd_raw = h as isize;
+                        Some(h)
+                    }
                     None => {
+                        cached_binding.hwnd_raw = 0;
                         telemetry.set_phase(ClickerPhase::WindowNotFound, 0);
                         if !interruptible_sleep(running, stop_signal, 250) {
                             return;
                         }
+                        aborted_by_missing_window = true;
                         break;
                     }
                 }
@@ -595,6 +614,7 @@ fn run_multi_loop(
                 if !interruptible_sleep(running, stop_signal, 250) {
                     return;
                 }
+                aborted_by_missing_window = true;
                 break;
             };
 
@@ -616,13 +636,14 @@ fn run_multi_loop(
 
             if matches!(pt.action, PointAction::ScrollUp | PointAction::ScrollDown) {
                 let Some(pos) = map_pt(pt.x, pt.y) else {
-                    continue;
+                    telemetry.set_phase(ClickerPhase::WindowNotFound, 0);
+                    if !interruptible_sleep(running, stop_signal, 250) {
+                        return;
+                    }
+                    aborted_by_missing_window = true;
+                    break;
                 };
-                let delta = if pt.action == PointAction::ScrollUp {
-                    120i32 * (clicks as i32)
-                } else {
-                    -120i32 * (clicks as i32)
-                };
+                let delta = calc_wheel_delta(pt.action == PointAction::ScrollUp, clicks);
                 send_mouse_wheel(pos, delta);
                 clicks_total += 1;
                 telemetry.clicks_done.store(clicks_total, Ordering::Release);
@@ -646,6 +667,7 @@ fn run_multi_loop(
                 let ok = match pt.action {
                     PointAction::Single => {
                         let Some(pos) = map_pt(pt.x, pt.y) else {
+                            aborted_by_missing_window = true;
                             break;
                         };
                         send_mouse_click(pt.button, Some(pos));
@@ -653,6 +675,7 @@ fn run_multi_loop(
                     }
                     PointAction::Double => {
                         let Some(pos) = map_pt(pt.x, pt.y) else {
+                            aborted_by_missing_window = true;
                             break;
                         };
                         send_mouse_click(pt.button, Some(pos));
@@ -664,6 +687,7 @@ fn run_multi_loop(
                     }
                     PointAction::Hold => {
                         let Some(pos) = map_pt(pt.x, pt.y) else {
+                            aborted_by_missing_window = true;
                             break;
                         };
                         let mut guard = ActiveInputGuard::default();
@@ -675,13 +699,14 @@ fn run_multi_loop(
                     PointAction::Drag => {
                         let (Some(p1), Some(p2)) = (map_pt(pt.x, pt.y), map_pt(pt.x2, pt.y2))
                         else {
+                            aborted_by_missing_window = true;
                             break;
                         };
                         execute_drag(running, stop_signal, pt.button, p1, p2, pt.hold_ms.max(30))
                     }
                     PointAction::KeyPress => {
                         let mut guard = ActiveInputGuard::default();
-                        guard.key_down(pt.key_vk);
+                        guard.key_combo_down(pt.key_mods, pt.key_vk);
                         let kept = interruptible_sleep(running, stop_signal, pt.hold_ms.max(20));
                         guard.release_all();
                         kept
@@ -706,6 +731,18 @@ fn run_multi_loop(
                     return;
                 }
             }
+
+            if aborted_by_missing_window {
+                telemetry.set_phase(ClickerPhase::WindowNotFound, 0);
+                if !interruptible_sleep(running, stop_signal, 250) {
+                    return;
+                }
+                break;
+            }
+        }
+
+        if aborted_by_missing_window {
+            continue;
         }
 
         if !did_step_or_timeout {
@@ -749,6 +786,10 @@ fn execute_drag(
         unsafe {
             SetCursorPos(nx, ny);
         }
+        send_mouse_flag(MOUSEEVENTF_MOVE, None, 0);
+    }
+    if !interruptible_sleep(running, stop_signal, 10) {
+        return false;
     }
     guard.release_all();
     true
@@ -757,6 +798,7 @@ fn execute_drag(
 #[derive(Default)]
 struct ActiveInputGuard {
     held_mouse: Option<MouseButton>,
+    held_mods: u8,
     held_key: Option<u32>,
 }
 
@@ -766,7 +808,18 @@ impl ActiveInputGuard {
         self.held_mouse = Some(button);
     }
 
-    fn key_down(&mut self, vk: u32) {
+    fn key_combo_down(&mut self, mods: u8, vk: u32) {
+        let mask = mods & 0x07;
+        for (bit, mod_vk) in [
+            (KEY_MOD_CTRL, VK_CONTROL as u32),
+            (KEY_MOD_SHIFT, VK_SHIFT as u32),
+            (KEY_MOD_ALT, VK_MENU as u32),
+        ] {
+            if (mask & bit) != 0 {
+                send_key_event(mod_vk, false);
+                self.held_mods |= bit;
+            }
+        }
         send_key_event(vk, false);
         self.held_key = Some(vk);
     }
@@ -777,6 +830,19 @@ impl ActiveInputGuard {
         }
         if let Some(vk) = self.held_key.take() {
             send_key_event(vk, true);
+        }
+        if self.held_mods != 0 {
+            let mask = self.held_mods;
+            self.held_mods = 0;
+            for (bit, mod_vk) in [
+                (KEY_MOD_ALT, VK_MENU as u32),
+                (KEY_MOD_SHIFT, VK_SHIFT as u32),
+                (KEY_MOD_CTRL, VK_CONTROL as u32),
+            ] {
+                if (mask & bit) != 0 {
+                    send_key_event(mod_vk, true);
+                }
+            }
         }
     }
 }
@@ -894,6 +960,17 @@ fn send_mouse_click(button: MouseButton, coords: Option<(i32, i32)>) {
     }
 }
 
+/// Compute safe signed wheel delta (`±120 * notches`) without overflowing `i32`.
+pub fn calc_wheel_delta(scroll_up: bool, clicks: u32) -> i32 {
+    let max_notches = (i32::MAX as u32) / 120;
+    let safe_notches = clicks.clamp(1, max_notches) as i32;
+    if scroll_up {
+        120 * safe_notches
+    } else {
+        -120 * safe_notches
+    }
+}
+
 fn send_mouse_wheel(coords: (i32, i32), delta: i32) {
     send_mouse_flag(MOUSEEVENTF_WHEEL, Some(coords), delta as u32);
 }
@@ -988,5 +1065,23 @@ mod tests {
         assert!(is_in_schedule_window(23 * 60 + 30, 23 * 60, 2 * 60));
         assert!(is_in_schedule_window(60, 23 * 60, 2 * 60));
         assert!(!is_in_schedule_window(12 * 60, 23 * 60, 2 * 60));
+    }
+
+    #[test]
+    fn controller_job_id_starts_at_zero_and_resets_on_stop() {
+        let mut ctrl = ClickerController::new();
+        assert_eq!(ctrl.active_job_id(), 0);
+        assert!(!ctrl.is_running());
+        ctrl.stop();
+        assert_eq!(ctrl.active_job_id(), 0);
+    }
+
+    #[test]
+    fn wheel_delta_clamps_without_overflow() {
+        assert_eq!(calc_wheel_delta(true, 1), 120);
+        assert_eq!(calc_wheel_delta(false, 5), -600);
+        assert_eq!(calc_wheel_delta(true, 0), 120);
+        assert!(calc_wheel_delta(true, u32::MAX) > 0);
+        assert!(calc_wheel_delta(false, u32::MAX) < 0);
     }
 }

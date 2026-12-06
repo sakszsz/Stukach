@@ -1,13 +1,17 @@
 [package]
 name = "stukach"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-2.0-only"
-description = "Lightweight Windows auto-clicker and macro tool in pure Rust + Win32"
+description = "Lightweight Windows auto-clicker"
 
 [[bin]]
 name = "Stukach"
 path = "src/main.rs"
+
+[features]
+default = ["hints"]
+hints = []
 
 [dependencies]
 windows-sys = { version = "0.59.0", features = [

@@ -4,7 +4,7 @@
   <h1>Stukach</h1>
 
   <p>
-    Lightweight native Windows auto-clicker and macro automation tool written in Rust using direct Win32 APIs (<code>windows-sys</code>), with zero .NET/Electron runtime dependencies, zero Windows Registry writes, and portable opt-in configuration. Proshe skazat, ne dlya shconarei pozornih, a poryadochnih arestantov.
+    Вайбкоженная штука-дрюка. Легковестный автокликер, но вес имеет, достаточно гибкий, но не прогибается.
   </p>
 
   <p>
@@ -15,89 +15,105 @@
 
 ---
 
-## Screenshots
+## Скриншоты
 
-<!-- Replace the placeholder paths below with screenshots after publishing to GitHub -->
-| Single Point (Advanced) | Multi-Point (Advanced) |
-| :---: | :---: |
-| ![Single Point Advanced](docs/screenshots/single-advanced.png) | ![Multi-Point Advanced](docs/screenshots/multi-advanced.png) |
-
----
-
-## Features
-
-### Single Point & Single Advanced
-- **Click Interval**: Fixed (`hours / mins / secs / ms`) or randomized range (`Random between` in **ms**).
-- **Mouse Options & Repeat**: Left / Right / Middle mouse button, Single / Double click, fixed repeat count or repeat until stopped.
-- **Cursor Position & Anchored Offset**: Click at current cursor location or picked coordinates (`X, Y` via live magnifying HUD), plus optional `Offset +/- N px` jitter (anchors initial cursor position on start so the cursor never drifts away).
-- **Hold-to-Click**: Trigger clicks only while the bound hotkey is physically held down.
-- **Pixel Color Trigger**:
-  - `Off`
-  - `Wait until color` (polls target pixel until it matches `#RRGGBB` within `Tol 0..255`)
-  - `Click while match` (only clicks while target pixel matches)
-  - `Click if different` (only clicks when target pixel differs)
-
-### Multi-Point & Multi Advanced
-- **Multi-Step Sequence & Checkboxes**: Enable/disable individual steps in the list without deleting them; reorder, edit, highlight (`Highlight`), or preview-jump (`Jump`) to any step.
-- **Macro Actions**: `Single`, `Double`, `Hold` (press for `N ms`), `Drag` (`X, Y -> X2, Y2` smoothly over `Dur ms`), `Scroll Up`, `Scroll Down`, and keyboard `Key` press.
-- **Macro Recorder (`Record`)**: Captures real clicks, holds (`>= 180 ms`), drags (`> 8 px`), mouse wheel scrolls, and keystrokes with delays into the step list.
-- **Per-Point Pixel Color Trigger**: Independent trigger mode (`Wait color`, `Only if match`, `Skip if match`), coordinates, `#RRGGBB`, `Tol`, and optional wait timeout (`Max ms`) per step.
-- **Window Binding (`Pick Win`)**: Binds step coordinates and pixel trigger coordinates relative to a target window's client area (resolved across restarts via `.exe`, window class, and title).
-- **Profiles (`Save... / Load...`)**: Save and load Multi-Point macro profiles as `.ini` files.
-
-### Timing, Hotkeys & Ergonomics
-- **Flexible Hotkeys**: Bind keyboard keys, modifiers (`Ctrl / Shift / Alt + Key`), or mouse buttons (`LMB`, `RMB`, `MMB`, `X1`, `X2`).
-- **Start Delay & Time Limits**: Fixed/random startup delay; auto-stop after fixed/random duration (`sec / min / hr`), `HH:MM–HH:MM` schedule (including overnight ranges), or `Work / Pause` cycles.
-- **Minimize to Tray & Status Bar**: Minimizes to the system tray with status tooltip and right-click menu; live status bar and built-in `[?]` quick guide.
-- **No Registry Pollution**: Settings are never written to the Windows Registry. Simply create an empty `config.ini` next to `Stukach.exe` if you want automatic persistence.
+| Single Point | Multi-Point | Settings (Конструктор профилей) |
+| :---: | :---: | :---: |
+| ![Single Point](docs/screenshots/single-advanced.png) | ![Multi-Point](docs/screenshots/multi-advanced.png) | ![Settings](docs/screenshots/settings.png) |
 
 ---
 
-## Download & Build from Source
+## Возможности
 
-Prebuilt binaries are published on the [**Releases**](https://github.com/sakszsz/Stukach/releases) page and built automatically from source via [GitHub Actions](.github/workflows/release.yml).
+### Вкладка `Single Point` (одиночные клики)
+- **Интервал кликов**: фиксированный (`часы / мин / сек / мс`) или случайный диапазон (`Random between` в **мс**).
+- **Параметры мыши и повторов**: левая / правая / средняя кнопка мыши (`Left / Right / Middle`), одиночный или двойной клик (`Single / Double`), заданное число повторов или работа до остановки.
+- **Позиция курсора и случайное смещение (`Advanced`)**: клик под текущим курсором или по выбранным координатам (`X, Y` через HUD-прицел с увеличением/цветом), а также `Offset +/- N px` с фиксацией стартовой точки, чтобы курсор не уползал со временем.
+- **Hold-to-Click (`Advanced`)**: кликает только пока физически зажата горячая клавиша профиля (стартует сразу, пропуская `Start delay`).
+- **Цветовой триггер пикселя (`Advanced`)**:
+  - `Off` — отключён;
+  - `Wait until color` — ждать совпадения пикселя с `#RRGGBB` в пределах допуска `Tol 0..255`;
+  - `Click while match` — кликать только пока пиксель совпадает с заданным цветом;
+  - `Click if different` — кликать только пока цвет пикселя отличается.
 
-### Build locally with Rust
+### Вкладка `Multi-Point` (последовательности и макросы)
+- **Список шагов с чекбоксами**: отключайте отдельные шаги без удаления, меняйте порядок (`Up / Down`), редактируйте параметры, подсвечивайте точку или линию перетаскивания на экране (`Highlight`, 1.2 с) или проверяйте позицию курсора (`Jump`).
+- **Типы действий (`Advanced`)**: `Single`, `Double`, `Hold` (удержание `Hold ms`), `Drag` (плавное перетаскивание `X, Y -> X2, Y2` за `Dur ms`), `Scroll Up`, `Scroll Dn`, а также нажатие клавиш и комбинаций `Key` (`Ctrl / Shift / Alt`).
+- **Запись макросов (`Record`)**: захватывает реальные клики, удержания (`>= 180 мс`), перетаскивания (`> 8 px`), прокрутку колеса мыши и клавиатурные комбинации (`Ctrl / Shift / Alt`) с реальными паузами. Остановка записи — `Esc` или безопасный хоткей.
+- **Цветовой триггер на каждый шаг (`Advanced`)**: независимый режим (`Off`, `Wait color`, `Only if match`, `Skip if match`), координаты, `#RRGGBB`, допуск `Tol` и таймаут ожидания (`Max ms`, где `0` — ждать бесконечно).
+- **Привязка к окну (`Pick Win`, `Advanced`)**: пересчитывает координаты шагов и цветовых триггеров относительно клиентской области выбранного окна (окно повторно находится даже после перезапуска по `.exe`, классу и заголовку).
 
-Prerequisites:
+### Вкладка `Settings` и профили
+- **Вкладки = Профили**: каждая вкладка (кроме `Settings`) — независимый профиль со своими параметрами и составом блоков.
+- **Конструктор профилей**: создавайте, переименовывайте, удаляйте и сортируйте профили; собирайте нужный набор блоков из категорий **Single Point**, **Multi-Point** (взаимоисключающие режимы) и **Universal**. Стандартные `Single Point` и `Multi-Point` сохраняют галочку `Advanced`, а пользовательские профили показывают все выбранные блоки сразу.
+- **Индивидуальные хоткеи и `Global Stop`**: назначайте отдельный хоткей (клавиша, модификатор + клавиша или кнопка мыши) каждому профилю — профили запускаются с любой вкладки! Для мгновенной остановки любого запущенного профиля есть общий бинд **Global Stop**.
+- **Режимы переключения биндами**:
+  - **Direct switch** — нажатие бинда другого профиля сразу останавливает текущий и запускает новый;
+  - **Stop first** — требует сначала остановить активный профиль через `Global Stop` или его собственный бинд.
+- **Экспорт / Импорт `.ini`**:
+  - `Save Profile... / Load Profile...` — сохранение 1 профиля в `.ini` или добавление профилей в текущие вкладки (с автоматической очисткой конфликтующих биндов). Поддерживается импорт legacy v1 конфигов;
+  - `Save All... / Load All...` — сохранение или загрузка всех профилей вместе с отредактированным текстом справки `Guide (?)`.
+- **Редактируемое руководство `Guide (?)`**: встроенная двуязычная справка (EN + RU); правки сохраняются при экспорте через `Save All...`.
+
+### Тайминги, трей и портативность
+- **Отложенный старт (`Start delay`)**: `None`, `Fixed (s)` или `Rand (s)` перед началом кликов.
+- **Ограничения по времени (`Time limit`)**: фиксированная или случайная длительность (`sec / min`), расписание `Schedule (HH:MM)` (включая переход через полночь), либо циклы `Work / Pause`.
+- **Системный трей (`Minimize to tray`)**: при сворачивании прячет окно в трей с живым статусом и контекстным меню по ПКМ; русские всплывающие подсказки и статусы включены по умолчанию (feature `hints`), есть минимальная сборка без подсказок (`--no-default-features`).
+- **Без мусора в системе**: ноль записей в реестр Windows, ноль внешних рантаймов (`.NET` / `Electron`). Чтобы включить автосохранение настроек, просто создайте пустой файл `config.ini` рядом с `Stukach.exe`.
+
+---
+
+## Скачивание и сборка из исходников
+
+Готовые бинарники (`Stukach.exe` и `Stukach-no-hints.exe` с SHA-256 суммами) публикуются на странице [**Releases**](https://github.com/sakszsz/Stukach/releases) и собираются через [GitHub Actions](.github/workflows/release.yml).
+
+### Локальная сборка на Rust
+
+Требования:
 - Windows 10 / 11 (`x86_64`)
-- Rust toolchain **`stable-x86_64-pc-windows-gnu`** (installable via [rustup](https://rustup.rs/))
+- Rust toolchain **`stable-x86_64-pc-windows-gnu`** (или `stable-x86_64-pc-windows-msvc`)
 
 ```powershell
+# Установка GNU toolchain (как в CI)
 rustup toolchain install stable-x86_64-pc-windows-gnu
 
-cargo +stable-x86_64-pc-windows-gnu test --locked
-cargo +stable-x86_64-pc-windows-gnu build --release --locked
+# Прогон тестов и Clippy (с подсказками и без них)
+cargo test --locked
+cargo test --locked --no-default-features
+cargo clippy --all-targets -- -D warnings
+
+# Сборка релизного бинарника (с русскими подсказками)
+cargo build --release --locked
+
+# Минимальная сборка без всплывающих подсказок
+cargo build --release --locked --no-default-features
 ```
 
-The compiled executable will be at `target/release/Stukach.exe`.
+Скомпилированный исполняемый файл появится по пути `target/release/Stukach.exe`.
 
 ---
 
-## Antivirus & Windows SmartScreen Notice
+## Примечание про антивирусы и Windows SmartScreen
 
-Because `Stukach.exe` is an unsigned open-source automation utility written with low-level Win32 APIs, **Windows Defender / SmartScreen** or third-party heuristics may occasionally flag it as suspicious. Every sensitive Win32 API imported by `Stukach.exe` serves a specific user-facing feature:
+Так как `Stukach.exe` — неподписанная open-source утилита автоматизации, использующая низкоуровневые Win32 API напрямую через `windows-sys`, **Windows Defender / SmartScreen** и эвристики антивирусов могут иногда выдавать ложные срабатывания. Каждый чувствительный Win32 API используется строго для конкретной функции приложения:
 
-| Win32 API | Why Stukach uses it |
+| Win32 API | Зачем используется в Stukach |
 | :--- | :--- |
-| `SetWindowsHookExW` (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`), `CallNextHookEx`, `UnhookWindowsHookEx` | Listens for your chosen global Start/Stop hotkey (including mouse buttons and Hold-to-Click) and captures actions while `Record` or `Pick` mode is active. |
-| `SendInput`, `SetCursorPos`, `GetAsyncKeyState` | Dispatches synthesized mouse clicks, holds, drags, wheel scrolls, and keystrokes, and checks held hotkey modifiers (`Ctrl`/`Shift`/`Alt`). |
-| `GetDC`, `GetPixel`, `ReleaseDC` | Reads the RGB color of the configured screen pixel for `Pixel color trigger` and the color picker HUD. |
-| `OpenProcess` (`PROCESS_QUERY_LIMITED_INFORMATION`), `QueryFullProcessImageNameW` | Reads only the executable filename (e.g., `game.exe`) of a window chosen via `Pick Win` so `Window binding` can relocate that window reliably. |
+| `SetWindowsHookExW` (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`), `CallNextHookEx`, `UnhookWindowsHookEx` | Глобальные горячие клавиши (включая кнопки мыши и `Hold-to-Click`), выбор координат/окон пикером и запись макросов (`Record`). |
+| `SendInput`, `SetCursorPos`, `GetAsyncKeyState` | Эмуляция кликов, удержаний, перетаскиваний, прокрутки колеса и нажатий клавиш, а также чтение состояния модификаторов (`Ctrl` / `Shift` / `Alt`). |
+| `GetDC`, `GetPixel`, `ReleaseDC` | Чтение RGB-цвета пикселя экрана для цветовых триггеров и HUD-пикера. |
+| `OpenProcess` (`PROCESS_QUERY_LIMITED_INFORMATION`), `QueryFullProcessImageNameW` | Получение только имени `.exe` файла выбранного окна в `Pick Win` для надёжного повторного поиска окна. |
 
-No telemetry, network calls, or Windows Registry writes exist in the codebase. If you prefer maximum assurance, inspect the source code and compile `Stukach.exe` locally with `cargo build --release`, or verify release hashes produced directly by GitHub Actions.
+В коде нет телеметрии, сетевых запросов и обращений к реестру Windows. Вы всегда можете проверить исходный код и собрать `Stukach.exe` локально или сверить SHA-256 хеши из GitHub Actions.
 
 ---
 
-## Inspired by
+## Вдохновение и разработка
 
-- [**AlphaClicker**](https://github.com/robiot/AlphaClicker) by `robiot` (GPL-2.0) — original hotkey-driven Windows autoclicker inspiration.
-- **OP Auto Clicker** — clean two-mode Single / Multi-Point tab layout ergonomics.
+- [**AlphaClicker**](https://github.com/robiot/AlphaClicker) от `robiot` (GPL-2.0) — идея компактного Win32-автокликера на горячих клавишах.
+- **OP Auto Clicker** — эргономика базовой компоновки настроек кликов.
+- Части проекта создавались с помощью AI-инструментов разработки, после чего проверялись, тестировались и отлаживались на нативных Win32 API.
 
-## Development Note
+## Лицензия
 
-Parts of this project were created with AI-assisted development tools, then reviewed, compiled, and verified against native Win32 APIs.
-
-## License
-
-Licensed under the [**GNU General Public License v2.0**](LICENSE) (`GPL-2.0-only`).
+Распространяется под лицензией [**GNU General Public License v2.0**](LICENSE) (`GPL-2.0-only`).
